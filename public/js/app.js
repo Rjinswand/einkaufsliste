@@ -1,0 +1,2006 @@
+import {
+  buildShareUrl,
+  decryptListPayload,
+  deriveSecrets,
+  encryptListPayload,
+  generateListCredentials,
+  isWebCryptoAvailable,
+  parseShareInput,
+} from './crypto.js';
+import {
+  CATEGORY_PRESETS,
+  createCategoryId,
+  getCategoryMeta,
+  getListKindMeta,
+  normalizeListKind,
+  parseItemInput,
+  resolveListCategories,
+} from './categories.js';
+import {
+  createEmptyListDoc,
+  createItemId,
+  getActiveItems,
+  mergeListDocuments,
+  normalizeListDoc,
+} from './merge.js';
+import {
+  assignListCategory,
+  cloneDefaultListCategories,
+  createListCategoryId,
+  groupListsByCategory,
+  loadState,
+  removeListEntry,
+  saveListCategories,
+  saveListEntry,
+  setActiveListId,
+  setThemePreference,
+} from './storage.js';
+import {
+  createRemoteList,
+  deleteRemoteList,
+  fetchRemoteList,
+  subscribeListEvents,
+  updateRemoteList,
+} from './api.js';
+
+const LIST_EMOJIS = ['🛒', '✅', '🥦', '🏠', '📋', '🎉', '🏕️', '🧺', '💊', '⭐'];
+const CATEGORY_EMOJIS = ['🏪', '🛒', '🧴', '📅', '🌤️', '☀️', '🏠', '💼', '🎯', '🥦', '🥖', '🥛', '🥤', '💊', '🏷️', '⭐'];
+
+const state = {
+  entries: {}, // listId -> stored entry
+  listCategories: [], // browser-local freely definable categories (e.g. Einkaufen, To-do, ...)
+  drawerCategoryFilter: 'all', // 'all' | 'none' | listCategoryId
+  activeListId: null,
+  activeCategoryFilter: 'all', // 'all' or item section id
+  theme: 'auto',
+  completedExpanded: true,
+  syncState: 'idle',
+  syncText: 'Bereit',
+  editingItemId: null,
+  listMetaMode: 'create', // 'create' | 'rename'
+  selectedKind: 'shopping',
+  selectedEmoji: '🛒',
+  deferredInstallPrompt: null,
+};
+
+const secretsCache = new Map(); // masterKey -> { encKey, authToken, fingerprint }
+let activeSseController = null;
+let sseReconnectTimer = null;
+let sseBackoffMs = 1500;
+let syncInFlight = false;
+let syncRequestedAgain = false;
+let toastTimer = null;
+let debouncePushTimer = null;
+
+// DOM elements
+const el = {
+  cryptoWarning: document.getElementById('crypto-warning'),
+  deletedBanner: document.getElementById('server-deleted-banner'),
+  btnReupload: document.getElementById('btn-reupload-list'),
+  btnOpenDrawer: document.getElementById('btn-open-drawer'),
+  btnCloseDrawer: document.getElementById('btn-close-drawer'),
+  drawerBackdrop: document.getElementById('drawer-backdrop'),
+  drawer: document.getElementById('lists-drawer'),
+  drawerFilterPills: document.getElementById('drawer-filter-pills'),
+  drawerLists: document.getElementById('drawer-lists'),
+  btnDrawerNewList: document.getElementById('btn-drawer-new-list'),
+  btnDrawerImport: document.getElementById('btn-drawer-import'),
+  btnDrawerListCats: document.getElementById('btn-drawer-list-cats'),
+  btnInstallPwa: document.getElementById('btn-install-pwa'),
+  btnEditTitle: document.getElementById('btn-edit-title'),
+  btnManageCategories: document.getElementById('btn-manage-categories'),
+  activeEmoji: document.getElementById('active-list-emoji'),
+  activeTitle: document.getElementById('active-list-title'),
+  syncStatus: document.getElementById('sync-status'),
+  syncStatusText: document.getElementById('sync-status-text'),
+  btnTheme: document.getElementById('btn-theme'),
+  btnShare: document.getElementById('btn-share'),
+  welcomeView: document.getElementById('welcome-view'),
+  btnWelcomeCreateList: document.getElementById('btn-welcome-create-list'),
+  btnWelcomeImport: document.getElementById('btn-welcome-import'),
+  listView: document.getElementById('list-view'),
+  addForm: document.getElementById('add-item-form'),
+  addInput: document.getElementById('add-item-input'),
+  addCategorySelect: document.getElementById('add-category-select'),
+  filterBar: document.getElementById('category-filter-bar'),
+  itemsEmpty: document.getElementById('items-empty'),
+  itemsEmptySub: document.getElementById('items-empty-sub'),
+  openGroups: document.getElementById('open-groups'),
+  completedSection: document.getElementById('completed-section'),
+  btnToggleCompleted: document.getElementById('btn-toggle-completed'),
+  completedCount: document.getElementById('completed-count'),
+  btnClearCompleted: document.getElementById('btn-clear-completed'),
+  completedList: document.getElementById('completed-list'),
+  modalListMeta: document.getElementById('modal-list-meta'),
+  modalListMetaTitle: document.getElementById('modal-list-meta-title'),
+  formListMeta: document.getElementById('form-list-meta'),
+  inputListTitle: document.getElementById('input-list-title'),
+  selectListCategory: document.getElementById('select-list-category'),
+  btnMetaManageListCats: document.getElementById('btn-meta-manage-list-cats'),
+  emojiPicker: document.getElementById('emoji-picker'),
+  btnMetaOpenCategories: document.getElementById('btn-meta-open-categories'),
+  modalListCategories: document.getElementById('modal-list-categories'),
+  listCatManagerList: document.getElementById('list-cat-manager-list'),
+  formAddListCategory: document.getElementById('form-add-list-category'),
+  inputNewListCatEmoji: document.getElementById('input-new-list-cat-emoji'),
+  inputNewListCatLabel: document.getElementById('input-new-list-cat-label'),
+  btnRestoreDefaultListCats: document.getElementById('btn-restore-default-list-cats'),
+  modalCategories: document.getElementById('modal-categories'),
+  categoryPresets: document.getElementById('category-presets'),
+  categoryManagerList: document.getElementById('category-manager-list'),
+  formAddCategory: document.getElementById('form-add-category'),
+  inputNewCatEmoji: document.getElementById('input-new-cat-emoji'),
+  inputNewCatLabel: document.getElementById('input-new-cat-label'),
+  modalImport: document.getElementById('modal-import'),
+  formImport: document.getElementById('form-import'),
+  inputImportLink: document.getElementById('input-import-link'),
+  importError: document.getElementById('import-error'),
+  modalShare: document.getElementById('modal-share'),
+  shareUrlInput: document.getElementById('share-url-input'),
+  btnCopyLink: document.getElementById('btn-copy-link'),
+  btnNativeShare: document.getElementById('btn-native-share'),
+  shareKindLabel: document.getElementById('share-kind-label'),
+  shareFingerprint: document.getElementById('share-fingerprint'),
+  shareVersion: document.getElementById('share-version'),
+  btnExportJson: document.getElementById('btn-export-json'),
+  btnRemoveLocal: document.getElementById('btn-remove-local'),
+  btnDeleteServer: document.getElementById('btn-delete-server'),
+  modalEditItem: document.getElementById('modal-edit-item'),
+  editItemModalTitle: document.getElementById('edit-item-modal-title'),
+  editItemNameLabel: document.getElementById('edit-item-name-label'),
+  editItemQtyLabel: document.getElementById('edit-item-qty-label'),
+  formEditItem: document.getElementById('form-edit-item'),
+  editItemName: document.getElementById('edit-item-name'),
+  editItemQty: document.getElementById('edit-item-qty'),
+  editItemCategory: document.getElementById('edit-item-category'),
+  editItemNote: document.getElementById('edit-item-note'),
+  btnDeleteItem: document.getElementById('btn-delete-item'),
+  toast: document.getElementById('toast'),
+  toastMessage: document.getElementById('toast-message'),
+  toastAction: document.getElementById('toast-action'),
+};
+
+function getActiveEntry() {
+  if (!state.activeListId) return null;
+  return state.entries[state.activeListId] || null;
+}
+
+function getActiveCategories() {
+  const entry = getActiveEntry();
+  if (!entry) return [];
+  return resolveListCategories(entry.doc);
+}
+
+async function getSecrets(masterKey) {
+  let cached = secretsCache.get(masterKey);
+  if (!cached) {
+    cached = await deriveSecrets(masterKey);
+    secretsCache.set(masterKey, cached);
+  }
+  return cached;
+}
+
+function getListCategoryMeta(categoryId) {
+  if (!categoryId) return null;
+  return state.listCategories.find((c) => c.id === categoryId) || null;
+}
+
+function setSyncStatus(status, text) {
+  state.syncState = status;
+  state.syncText = text;
+  el.syncStatus.dataset.state = status;
+  const entry = getActiveEntry();
+  const listCat = entry ? getListCategoryMeta(entry.listCategoryId) : null;
+  el.syncStatusText.textContent = listCat ? `${listCat.emoji} ${listCat.label} · ${text}` : text;
+}
+
+function showToast(message, { actionLabel = null, onAction = null, durationMs = 3600 } = {}) {
+  clearTimeout(toastTimer);
+  el.toastMessage.textContent = message;
+  if (actionLabel && onAction) {
+    el.toastAction.textContent = actionLabel;
+    el.toastAction.classList.remove('hidden');
+    el.toastAction.onclick = () => {
+      el.toast.classList.add('hidden');
+      onAction();
+    };
+  } else {
+    el.toastAction.classList.add('hidden');
+    el.toastAction.onclick = null;
+  }
+  el.toast.classList.remove('hidden');
+  toastTimer = setTimeout(() => {
+    el.toast.classList.add('hidden');
+  }, durationMs);
+}
+
+function applyTheme(theme) {
+  state.theme = theme;
+  document.documentElement.dataset.theme = theme;
+  const labels = {
+    auto: 'Darstellung: Automatisch',
+    light: 'Darstellung: Hell',
+    dark: 'Darstellung: Dunkel',
+  };
+  el.btnTheme.title = labels[theme] || labels.auto;
+  el.btnTheme.setAttribute('aria-label', el.btnTheme.title);
+}
+
+function cycleTheme() {
+  const order = ['auto', 'light', 'dark'];
+  const next = order[(order.indexOf(state.theme) + 1) % order.length];
+  setThemePreference(next);
+  applyTheme(next);
+  const label = { auto: 'Automatisch', light: 'Hell', dark: 'Dunkel' }[next];
+  showToast(`Darstellung: ${label}`, { durationMs: 2000 });
+}
+
+function updateAddressHash(entry) {
+  if (!entry) {
+    if (location.hash) {
+      history.replaceState(null, '', location.pathname);
+    }
+    return;
+  }
+  const targetHash = `#${entry.listId}.${entry.masterKey}`;
+  if (location.hash !== targetHash) {
+    history.replaceState(null, '', targetHash);
+  }
+}
+
+function populateNewCategoryEmojiSelect() {
+  el.inputNewCatEmoji.textContent = '';
+  el.inputNewListCatEmoji.textContent = '';
+  for (const emoji of CATEGORY_EMOJIS) {
+    const opt = document.createElement('option');
+    opt.value = emoji;
+    opt.textContent = emoji;
+    el.inputNewCatEmoji.appendChild(opt);
+
+    const optList = document.createElement('option');
+    optList.value = emoji;
+    optList.textContent = emoji;
+    el.inputNewListCatEmoji.appendChild(optList);
+  }
+}
+
+function populateListCategorySelect(selectedId = null) {
+  el.selectListCategory.textContent = '';
+
+  const noneOpt = document.createElement('option');
+  noneOpt.value = '';
+  noneOpt.textContent = '📁 Ohne Kategorie';
+  el.selectListCategory.appendChild(noneOpt);
+
+  for (const cat of state.listCategories) {
+    const opt = document.createElement('option');
+    opt.value = cat.id;
+    opt.textContent = `${cat.emoji} ${cat.label}`;
+    el.selectListCategory.appendChild(opt);
+  }
+
+  el.selectListCategory.value =
+    selectedId && state.listCategories.some((c) => c.id === selectedId) ? selectedId : '';
+}
+
+function syncCategorySelects(categories) {
+  const prevAddVal = el.addCategorySelect.value;
+  el.addCategorySelect.textContent = '';
+
+  const autoOpt = document.createElement('option');
+  autoOpt.value = 'auto';
+  autoOpt.textContent = 'Auto';
+  el.addCategorySelect.appendChild(autoOpt);
+
+  el.editItemCategory.textContent = '';
+
+  for (const cat of categories) {
+    const optAdd = document.createElement('option');
+    optAdd.value = cat.id;
+    optAdd.textContent = `${cat.emoji} ${cat.label}`;
+    el.addCategorySelect.appendChild(optAdd);
+
+    const optEdit = document.createElement('option');
+    optEdit.value = cat.id;
+    optEdit.textContent = `${cat.emoji} ${cat.label}`;
+    el.editItemCategory.appendChild(optEdit);
+  }
+
+  if (state.activeCategoryFilter !== 'all' && categories.some((c) => c.id === state.activeCategoryFilter)) {
+    el.addCategorySelect.value = state.activeCategoryFilter;
+  } else if (prevAddVal === 'auto' || categories.some((c) => c.id === prevAddVal)) {
+    el.addCategorySelect.value = prevAddVal;
+  } else {
+    el.addCategorySelect.value = 'auto';
+  }
+}
+
+function renderEmojiPicker(selected) {
+  state.selectedEmoji = selected;
+  el.emojiPicker.textContent = '';
+  for (const emoji of LIST_EMOJIS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = emoji === selected ? 'emoji-choice selected' : 'emoji-choice';
+    btn.textContent = emoji;
+    btn.addEventListener('click', () => renderEmojiPicker(emoji));
+    el.emojiPicker.appendChild(btn);
+  }
+}
+
+function renderKindButtons(kind) {
+  state.selectedKind = normalizeListKind(kind);
+  for (const btn of document.querySelectorAll('.kind-btn')) {
+    const btnKind = btn.getAttribute('data-kind');
+    btn.classList.toggle('selected', btnKind === state.selectedKind);
+  }
+}
+
+function persistEntry(entry) {
+  state.entries[entry.listId] = saveListEntry(entry);
+}
+
+function renderDrawerFilterPills() {
+  if (
+    state.drawerCategoryFilter !== 'all' &&
+    state.drawerCategoryFilter !== 'none' &&
+    !state.listCategories.some((c) => c.id === state.drawerCategoryFilter)
+  ) {
+    state.drawerCategoryFilter = 'all';
+  }
+
+  el.drawerFilterPills.textContent = '';
+
+  const allPill = document.createElement('button');
+  allPill.type = 'button';
+  allPill.className = state.drawerCategoryFilter === 'all' ? 'drawer-pill active' : 'drawer-pill';
+  allPill.textContent = 'Alle';
+  allPill.addEventListener('click', () => {
+    state.drawerCategoryFilter = 'all';
+    renderDrawer();
+  });
+  el.drawerFilterPills.appendChild(allPill);
+
+  for (const cat of state.listCategories) {
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    pill.className =
+      state.drawerCategoryFilter === cat.id ? 'drawer-pill active' : 'drawer-pill';
+    pill.textContent = `${cat.emoji} ${cat.label}`;
+    pill.addEventListener('click', () => {
+      state.drawerCategoryFilter = cat.id;
+      renderDrawer();
+    });
+    el.drawerFilterPills.appendChild(pill);
+  }
+}
+
+function renderDrawer() {
+  renderDrawerFilterPills();
+
+  el.drawerLists.textContent = '';
+  const groups = groupListsByCategory(
+    state.entries,
+    state.listCategories,
+    state.drawerCategoryFilter
+  );
+
+  if (groups.length === 0) {
+    const p = document.createElement('p');
+    p.className = 'drawer-item-meta';
+    p.textContent =
+      Object.keys(state.entries).length === 0
+        ? 'Noch keine Listen gespeichert.'
+        : 'Keine Listen in dieser Kategorie.';
+    el.drawerLists.appendChild(p);
+    return;
+  }
+
+  for (const group of groups) {
+    const section = document.createElement('div');
+    const heading = document.createElement('div');
+    heading.className = 'drawer-group-title';
+    heading.textContent = `${group.category.emoji} ${group.category.label}`;
+    section.appendChild(heading);
+
+    const ul = document.createElement('ul');
+    ul.className = 'drawer-list';
+
+    for (const entry of group.entries) {
+      const li = document.createElement('li');
+      li.className =
+        entry.listId === state.activeListId ? 'drawer-list-row active' : 'drawer-list-row';
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'drawer-list-btn';
+
+      const emojiSpan = document.createElement('span');
+      emojiSpan.className = 'list-emoji';
+      emojiSpan.textContent = entry.doc?.emoji || '📋';
+
+      const info = document.createElement('span');
+      info.className = 'drawer-item-info';
+
+      const titleSpan = document.createElement('span');
+      titleSpan.className = 'drawer-item-title';
+      titleSpan.textContent = entry.doc?.title || 'Geteilte Liste';
+
+      const activeItems = getActiveItems(entry.doc);
+      const openCount = activeItems.filter((item) => !item.checked).length;
+      const metaSpan = document.createElement('span');
+      metaSpan.className = 'drawer-item-meta';
+      metaSpan.textContent = entry.deletedOnServer
+        ? 'Auf Server gelöscht'
+        : openCount === 0
+          ? 'Keine offenen Einträge'
+          : `${openCount} offen`;
+
+      info.append(titleSpan, metaSpan);
+      btn.append(emojiSpan, info);
+      btn.addEventListener('click', () => {
+        closeDrawer();
+        selectList(entry.listId);
+      });
+
+      const assignSelect = document.createElement('select');
+      assignSelect.className = 'drawer-cat-assign';
+      assignSelect.title = 'Kategorie zuordnen';
+      assignSelect.setAttribute('aria-label', `Kategorie für ${entry.doc?.title || 'Liste'}`);
+
+      const noneOpt = document.createElement('option');
+      noneOpt.value = '';
+      noneOpt.textContent = '📁 Ohne';
+      assignSelect.appendChild(noneOpt);
+
+      for (const cat of state.listCategories) {
+        const opt = document.createElement('option');
+        opt.value = cat.id;
+        opt.textContent = `${cat.emoji} ${cat.label}`;
+        assignSelect.appendChild(opt);
+      }
+
+      assignSelect.value =
+        entry.listCategoryId && state.listCategories.some((c) => c.id === entry.listCategoryId)
+          ? entry.listCategoryId
+          : '';
+
+      assignSelect.addEventListener('change', (ev) => {
+        ev.stopPropagation();
+        const nextCatId = assignSelect.value || null;
+        const updated = assignListCategory(entry.listId, nextCatId);
+        if (updated) {
+          state.entries[entry.listId] = updated;
+          setSyncStatus(state.syncState, state.syncText);
+          renderDrawer();
+          const catMeta = getListCategoryMeta(nextCatId);
+          showToast(
+            catMeta ? `Zugeordnet zu ${catMeta.emoji} ${catMeta.label}` : 'Aus Kategorie gelöst',
+            { durationMs: 2000 }
+          );
+        }
+      });
+
+      li.append(btn, assignSelect);
+      ul.appendChild(li);
+    }
+
+    section.appendChild(ul);
+    el.drawerLists.appendChild(section);
+  }
+}
+
+function renderFilterBar(categories, openItems) {
+  el.filterBar.textContent = '';
+
+  const counts = new Map();
+  for (const item of openItems) {
+    const resolvedId = categories.some((c) => c.id === item.category) ? item.category : 'other';
+    counts.set(resolvedId, (counts.get(resolvedId) || 0) + 1);
+  }
+
+  const allChip = document.createElement('button');
+  allChip.type = 'button';
+  allChip.className = state.activeCategoryFilter === 'all' ? 'filter-chip active' : 'filter-chip';
+  allChip.setAttribute('role', 'tab');
+  allChip.setAttribute('aria-selected', String(state.activeCategoryFilter === 'all'));
+  const allLabel = document.createElement('span');
+  allLabel.textContent = 'Alle';
+  const allCount = document.createElement('span');
+  allCount.className = 'filter-chip-count';
+  allCount.textContent = String(openItems.length);
+  allChip.append(allLabel, allCount);
+  allChip.addEventListener('click', () => {
+    state.activeCategoryFilter = 'all';
+    el.addCategorySelect.value = 'auto';
+    renderActiveList();
+  });
+  el.filterBar.appendChild(allChip);
+
+  for (const cat of categories) {
+    const count = counts.get(cat.id) || 0;
+    // Hide empty fallback "Sonstiges" chip unless currently filtered to it
+    if (cat.id === 'other' && count === 0 && state.activeCategoryFilter !== 'other') {
+      continue;
+    }
+
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    const isActive = state.activeCategoryFilter === cat.id;
+    chip.className = isActive ? 'filter-chip active' : 'filter-chip';
+    chip.setAttribute('role', 'tab');
+    chip.setAttribute('aria-selected', String(isActive));
+
+    const labelSpan = document.createElement('span');
+    labelSpan.textContent = `${cat.emoji} ${cat.label}`;
+    const countSpan = document.createElement('span');
+    countSpan.className = 'filter-chip-count';
+    countSpan.textContent = String(count);
+    chip.append(labelSpan, countSpan);
+
+    chip.addEventListener('click', () => {
+      state.activeCategoryFilter = isActive ? 'all' : cat.id;
+      el.addCategorySelect.value = state.activeCategoryFilter === 'all' ? 'auto' : cat.id;
+      renderActiveList();
+    });
+    el.filterBar.appendChild(chip);
+  }
+
+  const manageChip = document.createElement('button');
+  manageChip.type = 'button';
+  manageChip.className = 'filter-chip filter-chip-manage';
+  manageChip.textContent = '⚙ Bereiche';
+  manageChip.addEventListener('click', openCategoryManager);
+  el.filterBar.appendChild(manageChip);
+}
+
+function createItemRow(item) {
+  const li = document.createElement('li');
+  li.className = item.checked ? 'item-row checked' : 'item-row';
+
+  const checkBtn = document.createElement('button');
+  checkBtn.type = 'button';
+  checkBtn.className = 'check-btn';
+  checkBtn.setAttribute(
+    'aria-label',
+    item.checked ? `${item.name} wieder öffnen` : `${item.name} abhaken`
+  );
+  const circle = document.createElement('span');
+  circle.className = 'check-circle';
+  circle.textContent = item.checked ? '✓' : '';
+  checkBtn.appendChild(circle);
+  checkBtn.addEventListener('click', () => toggleItemChecked(item.id));
+
+  const bodyBtn = document.createElement('button');
+  bodyBtn.type = 'button';
+  bodyBtn.className = 'item-body';
+  bodyBtn.addEventListener('click', () => openEditItemModal(item.id));
+
+  const mainLine = document.createElement('span');
+  mainLine.className = 'item-main-line';
+
+  if (item.qty) {
+    const qtyBadge = document.createElement('span');
+    qtyBadge.className = 'item-qty';
+    qtyBadge.textContent = item.qty;
+    mainLine.appendChild(qtyBadge);
+  }
+
+  const nameSpan = document.createElement('span');
+  nameSpan.className = 'item-name';
+  nameSpan.textContent = item.name;
+  mainLine.appendChild(nameSpan);
+  bodyBtn.appendChild(mainLine);
+
+  if (item.note) {
+    const noteSpan = document.createElement('span');
+    noteSpan.className = 'item-note';
+    noteSpan.textContent = item.note;
+    bodyBtn.appendChild(noteSpan);
+  }
+
+  const deleteBtn = document.createElement('button');
+  deleteBtn.type = 'button';
+  deleteBtn.className = 'item-delete-btn';
+  deleteBtn.setAttribute('aria-label', `${item.name} entfernen`);
+  deleteBtn.textContent = '✕';
+  deleteBtn.addEventListener('click', () => deleteItemWithUndo(item.id));
+
+  li.append(checkBtn, bodyBtn, deleteBtn);
+  return li;
+}
+
+function renderActiveList() {
+  const entry = getActiveEntry();
+  if (!entry) {
+    el.welcomeView.classList.remove('hidden');
+    el.listView.classList.add('hidden');
+    el.deletedBanner.classList.add('hidden');
+    el.btnManageCategories.classList.add('hidden');
+    el.activeEmoji.textContent = '📋';
+    el.activeTitle.textContent = 'Listen';
+    el.btnShare.disabled = true;
+    el.btnEditTitle.disabled = true;
+    setSyncStatus('idle', 'Verschlüsselt · Ohne Login');
+    renderDrawer();
+    return;
+  }
+
+  const kindMeta = getListKindMeta(entry.doc?.kind);
+  const categories = resolveListCategories(entry.doc);
+
+  if (
+    state.activeCategoryFilter !== 'all' &&
+    !categories.some((c) => c.id === state.activeCategoryFilter)
+  ) {
+    state.activeCategoryFilter = 'all';
+  }
+
+  el.welcomeView.classList.add('hidden');
+  el.listView.classList.remove('hidden');
+  el.btnManageCategories.classList.remove('hidden');
+  el.btnShare.disabled = false;
+  el.btnEditTitle.disabled = false;
+  el.deletedBanner.classList.toggle('hidden', !entry.deletedOnServer);
+
+  el.activeEmoji.textContent = entry.doc?.emoji || kindMeta.emoji;
+  el.activeTitle.textContent = entry.doc?.title || kindMeta.label;
+  setSyncStatus(state.syncState, state.syncText);
+  el.addInput.placeholder = kindMeta.addPlaceholder;
+  el.itemsEmptySub.textContent = kindMeta.emptySub;
+
+  syncCategorySelects(categories);
+
+  const items = getActiveItems(entry.doc);
+  const openItems = items.filter((item) => !item.checked);
+  const completedItems = items
+    .filter((item) => item.checked)
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
+  renderFilterBar(categories, openItems);
+
+  const visibleOpenItems =
+    state.activeCategoryFilter === 'all'
+      ? openItems
+      : openItems.filter((item) => {
+          const resolvedId = categories.some((c) => c.id === item.category) ? item.category : 'other';
+          return resolvedId === state.activeCategoryFilter;
+        });
+
+  const visibleCompletedItems =
+    state.activeCategoryFilter === 'all'
+      ? completedItems
+      : completedItems.filter((item) => {
+          const resolvedId = categories.some((c) => c.id === item.category) ? item.category : 'other';
+          return resolvedId === state.activeCategoryFilter;
+        });
+
+  el.itemsEmpty.classList.toggle(
+    'hidden',
+    visibleOpenItems.length > 0 || visibleCompletedItems.length > 0
+  );
+  el.openGroups.textContent = '';
+
+  const grouped = new Map();
+  for (const item of visibleOpenItems) {
+    const key = categories.some((c) => c.id === item.category) ? item.category : 'other';
+    let bucket = grouped.get(key);
+    if (!bucket) {
+      bucket = [];
+      grouped.set(key, bucket);
+    }
+    bucket.push(item);
+  }
+
+  for (const cat of categories) {
+    const catItems = grouped.get(cat.id);
+    if (!catItems || catItems.length === 0) continue;
+
+    catItems.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+
+    const card = document.createElement('section');
+    card.className = 'group-card';
+
+    const header = document.createElement('div');
+    header.className = 'group-header';
+    const catEmoji = document.createElement('span');
+    catEmoji.textContent = cat.emoji;
+    const catLabel = document.createElement('span');
+    catLabel.textContent = cat.label;
+    const count = document.createElement('span');
+    count.className = 'count-pill';
+    count.textContent = String(catItems.length);
+    header.append(catEmoji, catLabel, count);
+
+    const ul = document.createElement('ul');
+    ul.className = 'item-list';
+    for (const item of catItems) {
+      ul.appendChild(createItemRow(item));
+    }
+
+    card.append(header, ul);
+    el.openGroups.appendChild(card);
+  }
+
+  if (visibleCompletedItems.length > 0) {
+    el.completedSection.classList.remove('hidden');
+    el.completedCount.textContent = String(visibleCompletedItems.length);
+    el.btnToggleCompleted.setAttribute('aria-expanded', String(state.completedExpanded));
+    el.completedList.classList.toggle('hidden', !state.completedExpanded);
+    el.completedList.textContent = '';
+    for (const item of visibleCompletedItems) {
+      el.completedList.appendChild(createItemRow(item));
+    }
+  } else {
+    el.completedSection.classList.add('hidden');
+  }
+
+  renderDrawer();
+}
+
+function mutateActiveDoc(mutator) {
+  const entry = getActiveEntry();
+  if (!entry) return;
+  const doc = normalizeListDoc(structuredClone(entry.doc));
+  mutator(doc, Date.now());
+  entry.doc = doc;
+  entry.dirty = true;
+  persistEntry(entry);
+  renderActiveList();
+  schedulePush();
+}
+
+function schedulePush(delayMs = 220) {
+  clearTimeout(debouncePushTimer);
+  debouncePushTimer = setTimeout(() => {
+    syncActiveList();
+  }, delayMs);
+}
+
+function addItemFromInput(event) {
+  event.preventDefault();
+  const entry = getActiveEntry();
+  if (!entry) return;
+
+  const raw = el.addInput.value.trim();
+  if (!raw) return;
+
+  const categories = resolveListCategories(entry.doc);
+  const parsed = parseItemInput(raw, {
+    kind: entry.doc.kind,
+    categories,
+  });
+  if (!parsed.name) return;
+
+  const chosenCat = el.addCategorySelect.value;
+  const category = chosenCat === 'auto' ? parsed.category : chosenCat;
+
+  mutateActiveDoc((doc, now) => {
+    doc.items.push({
+      id: createItemId(),
+      name: parsed.name,
+      qty: parsed.qty,
+      category,
+      note: '',
+      checked: false,
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    });
+  });
+
+  el.addInput.value = '';
+  if (state.activeCategoryFilter === 'all') {
+    el.addCategorySelect.value = 'auto';
+  } else {
+    el.addCategorySelect.value = state.activeCategoryFilter;
+  }
+  el.addInput.focus();
+}
+
+function toggleItemChecked(itemId) {
+  mutateActiveDoc((doc, now) => {
+    const item = doc.items.find((i) => i.id === itemId && i.deletedAt === null);
+    if (!item) return;
+    item.checked = !item.checked;
+    item.updatedAt = now;
+  });
+}
+
+function deleteItemWithUndo(itemId) {
+  const entry = getActiveEntry();
+  if (!entry) return;
+  const target = entry.doc.items.find((i) => i.id === itemId && i.deletedAt === null);
+  if (!target) return;
+  const snapshotName = target.name;
+
+  mutateActiveDoc((doc, now) => {
+    const item = doc.items.find((i) => i.id === itemId);
+    if (!item) return;
+    item.deletedAt = now;
+    item.updatedAt = now;
+  });
+
+  showToast(`„${snapshotName}“ entfernt`, {
+    actionLabel: 'Rückgängig',
+    onAction: () => {
+      mutateActiveDoc((doc, now) => {
+        const item = doc.items.find((i) => i.id === itemId);
+        if (!item) return;
+        item.deletedAt = null;
+        item.updatedAt = now;
+      });
+    },
+  });
+}
+
+function clearCompletedItems() {
+  const entry = getActiveEntry();
+  if (!entry) return;
+  const idsToDelete = getActiveItems(entry.doc)
+    .filter((i) => i.checked)
+    .map((i) => i.id);
+  if (idsToDelete.length === 0) return;
+
+  mutateActiveDoc((doc, now) => {
+    for (const item of doc.items) {
+      if (idsToDelete.includes(item.id)) {
+        item.deletedAt = now;
+        item.updatedAt = now;
+      }
+    }
+  });
+
+  showToast(`${idsToDelete.length} erledigte Einträge entfernt`, {
+    actionLabel: 'Rückgängig',
+    onAction: () => {
+      mutateActiveDoc((doc, now) => {
+        for (const item of doc.items) {
+          if (idsToDelete.includes(item.id)) {
+            item.deletedAt = null;
+            item.updatedAt = now;
+          }
+        }
+      });
+    },
+  });
+}
+
+function openEditItemModal(itemId) {
+  const entry = getActiveEntry();
+  if (!entry) return;
+  const item = entry.doc.items.find((i) => i.id === itemId && i.deletedAt === null);
+  if (!item) return;
+
+  const kindMeta = getListKindMeta(entry.doc.kind);
+  const categories = resolveListCategories(entry.doc);
+  syncCategorySelects(categories);
+
+  el.editItemModalTitle.textContent = `${kindMeta.itemSingular} bearbeiten`;
+  el.editItemNameLabel.textContent = kindMeta.itemSingular;
+  el.editItemQtyLabel.textContent = kindMeta.qtyLabel;
+  el.editItemQty.placeholder = kindMeta.qtyPlaceholder;
+
+  state.editingItemId = itemId;
+  el.editItemName.value = item.name;
+  el.editItemQty.value = item.qty || '';
+  el.editItemCategory.value = getCategoryMeta(item.category, categories).id;
+  el.editItemNote.value = item.note || '';
+  el.modalEditItem.showModal();
+}
+
+function saveEditedItem(event) {
+  event.preventDefault();
+  const itemId = state.editingItemId;
+  const name = el.editItemName.value.trim();
+  if (!itemId || !name) return;
+
+  mutateActiveDoc((doc, now) => {
+    const item = doc.items.find((i) => i.id === itemId);
+    if (!item) return;
+    item.name = name.slice(0, 140);
+    item.qty = el.editItemQty.value.trim().slice(0, 40);
+    item.category = el.editItemCategory.value || 'other';
+    item.note = el.editItemNote.value.trim().slice(0, 240);
+    item.updatedAt = now;
+  });
+
+  state.editingItemId = null;
+  el.modalEditItem.close();
+}
+
+// --- List Categories Manager (device-local folders for lists) ---
+function applyListCategoriesUpdate(nextCategories) {
+  const nextState = saveListCategories(nextCategories);
+  state.listCategories = nextState.listCategories;
+  state.entries = nextState.lists;
+  renderListCategoryManager();
+  populateListCategorySelect(el.selectListCategory.value || null);
+  setSyncStatus(state.syncState, state.syncText);
+  renderDrawer();
+}
+
+function renderListCategoryManager() {
+  el.listCatManagerList.textContent = '';
+
+  if (state.listCategories.length === 0) {
+    const li = document.createElement('li');
+    li.className = 'drawer-item-meta';
+    li.textContent = 'Keine Listen-Kategorien angelegt – Listen erscheinen unter „Ohne Kategorie“.';
+    el.listCatManagerList.appendChild(li);
+    return;
+  }
+
+  state.listCategories.forEach((cat, idx) => {
+    const li = document.createElement('li');
+    li.className = 'cat-manager-row';
+
+    const emojiSpan = document.createElement('span');
+    emojiSpan.textContent = cat.emoji || '📁';
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'cat-manager-label';
+    input.value = cat.label;
+    input.maxLength = 40;
+    input.setAttribute('aria-label', `Kategorie ${cat.label} umbenennen`);
+    input.addEventListener('change', () => {
+      const nextLabel = input.value.trim();
+      if (!nextLabel) {
+        input.value = cat.label;
+        return;
+      }
+      const next = state.listCategories.map((c) =>
+        c.id === cat.id ? { ...c, label: nextLabel.slice(0, 40) } : c
+      );
+      applyListCategoriesUpdate(next);
+    });
+
+    const upBtn = document.createElement('button');
+    upBtn.type = 'button';
+    upBtn.className = 'cat-order-btn';
+    upBtn.textContent = '↑';
+    upBtn.title = 'Nach oben';
+    upBtn.disabled = idx === 0;
+    upBtn.addEventListener('click', () => moveListCategory(cat.id, -1));
+
+    const downBtn = document.createElement('button');
+    downBtn.type = 'button';
+    downBtn.className = 'cat-order-btn';
+    downBtn.textContent = '↓';
+    downBtn.title = 'Nach unten';
+    downBtn.disabled = idx === state.listCategories.length - 1;
+    downBtn.addEventListener('click', () => moveListCategory(cat.id, 1));
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'cat-delete-btn';
+    delBtn.textContent = '✕';
+    delBtn.title = 'Kategorie löschen';
+    delBtn.setAttribute('aria-label', `Kategorie ${cat.label} löschen`);
+    delBtn.addEventListener('click', () => {
+      const next = state.listCategories.filter((c) => c.id !== cat.id);
+      applyListCategoriesUpdate(next);
+    });
+
+    li.append(emojiSpan, input, upBtn, downBtn, delBtn);
+    el.listCatManagerList.appendChild(li);
+  });
+}
+
+function moveListCategory(catId, direction) {
+  const list = [...state.listCategories];
+  const idx = list.findIndex((c) => c.id === catId);
+  const swapIdx = idx + direction;
+  if (idx === -1 || swapIdx < 0 || swapIdx >= list.length) return;
+  [list[idx], list[swapIdx]] = [list[swapIdx], list[idx]];
+  applyListCategoriesUpdate(list.map((c, i) => ({ ...c, order: i })));
+}
+
+function openListCategoryManager() {
+  renderListCategoryManager();
+  el.modalListCategories.showModal();
+}
+
+function addListCategoryFromForm(event) {
+  event.preventDefault();
+  const label = el.inputNewListCatLabel.value.trim();
+  if (!label) return;
+  const emoji = el.inputNewListCatEmoji.value || '📁';
+  const next = [
+    ...state.listCategories,
+    {
+      id: createListCategoryId(label),
+      label: label.slice(0, 40),
+      emoji,
+      order: state.listCategories.length,
+    },
+  ];
+  applyListCategoriesUpdate(next);
+  el.inputNewListCatLabel.value = '';
+}
+
+function restoreDefaultListCategories() {
+  const defaults = cloneDefaultListCategories();
+  const existingIds = new Set(state.listCategories.map((c) => c.id));
+  const merged = [...state.listCategories];
+  for (const def of defaults) {
+    if (!existingIds.has(def.id)) {
+      merged.push({ ...def, order: merged.length });
+    }
+  }
+  applyListCategoriesUpdate(merged);
+  showToast('Standard-Kategorien ergänzt', { durationMs: 2000 });
+}
+
+// --- Category Manager ---
+function ensureEditableCustomCategories(doc, now) {
+  if (!Array.isArray(doc.customCategories) || doc.customCategories.length === 0) {
+    const seed = resolveListCategories(doc).filter((c) => c.id !== 'other');
+    doc.customCategories = seed.map((c, idx) => ({
+      id: c.id,
+      label: c.label,
+      emoji: c.emoji || '🏷️',
+      order: idx,
+      updatedAt: now,
+      deletedAt: null,
+    }));
+    doc.schema = 2;
+  }
+}
+
+function getActiveCustomCategoryRecords(doc) {
+  const effective = resolveListCategories(doc).filter((c) => c.id !== 'other');
+  return effective;
+}
+
+function renderCategoryManager() {
+  const entry = getActiveEntry();
+  if (!entry) return;
+  const kind = normalizeListKind(entry.doc.kind);
+
+  // Presets
+  el.categoryPresets.textContent = '';
+  const presets = CATEGORY_PRESETS[kind] || CATEGORY_PRESETS.shopping;
+  for (const preset of presets) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-secondary btn-sm';
+    btn.textContent = preset.label;
+    btn.addEventListener('click', () => applyCategoryPreset(preset.items));
+    el.categoryPresets.appendChild(btn);
+  }
+
+  // Active categories list
+  el.categoryManagerList.textContent = '';
+  const activeCats = getActiveCustomCategoryRecords(entry.doc);
+
+  if (activeCats.length === 0) {
+    const li = document.createElement('li');
+    li.className = 'drawer-item-meta';
+    li.textContent = 'Keine eigenen Kategorien – alle Einträge erscheinen unter „Sonstiges“.';
+    el.categoryManagerList.appendChild(li);
+    return;
+  }
+
+  activeCats.forEach((cat, idx) => {
+    const li = document.createElement('li');
+    li.className = 'cat-manager-row';
+
+    const emojiSpan = document.createElement('span');
+    emojiSpan.textContent = cat.emoji || '🏷️';
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'cat-manager-label';
+    input.value = cat.label;
+    input.maxLength = 40;
+    input.setAttribute('aria-label', `Kategorie ${cat.label} umbenennen`);
+    input.addEventListener('change', () => {
+      const nextLabel = input.value.trim();
+      if (!nextLabel) {
+        input.value = cat.label;
+        return;
+      }
+      mutateActiveDoc((doc, now) => {
+        ensureEditableCustomCategories(doc, now);
+        const target = doc.customCategories.find((c) => c.id === cat.id);
+        if (!target) return;
+        target.label = nextLabel.slice(0, 40);
+        target.updatedAt = now;
+      });
+      renderCategoryManager();
+    });
+
+    const upBtn = document.createElement('button');
+    upBtn.type = 'button';
+    upBtn.className = 'cat-order-btn';
+    upBtn.textContent = '↑';
+    upBtn.title = 'Nach oben';
+    upBtn.disabled = idx === 0;
+    upBtn.addEventListener('click', () => moveCategory(cat.id, -1));
+
+    const downBtn = document.createElement('button');
+    downBtn.type = 'button';
+    downBtn.className = 'cat-order-btn';
+    downBtn.textContent = '↓';
+    downBtn.title = 'Nach unten';
+    downBtn.disabled = idx === activeCats.length - 1;
+    downBtn.addEventListener('click', () => moveCategory(cat.id, 1));
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'cat-delete-btn';
+    delBtn.textContent = '✕';
+    delBtn.title = 'Kategorie entfernen';
+    delBtn.setAttribute('aria-label', `Kategorie ${cat.label} entfernen`);
+    delBtn.addEventListener('click', () => deleteCategory(cat.id));
+
+    li.append(emojiSpan, input, upBtn, downBtn, delBtn);
+    el.categoryManagerList.appendChild(li);
+  });
+
+  el.inputNewCatLabel.placeholder =
+    kind === 'todo' ? 'Neue Kategorie (z. B. Donnerstag)' : 'Neue Kategorie (z. B. Baumarkt)';
+}
+
+function openCategoryManager() {
+  if (!getActiveEntry()) return;
+  renderCategoryManager();
+  el.modalCategories.showModal();
+}
+
+function moveCategory(catId, direction) {
+  mutateActiveDoc((doc, now) => {
+    ensureEditableCustomCategories(doc, now);
+    const active = doc.customCategories
+      .filter((c) => c.deletedAt === null)
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    const idx = active.findIndex((c) => c.id === catId);
+    const swapIdx = idx + direction;
+    if (idx === -1 || swapIdx < 0 || swapIdx >= active.length) return;
+    [active[idx], active[swapIdx]] = [active[swapIdx], active[idx]];
+    active.forEach((c, i) => {
+      c.order = i;
+      c.updatedAt = now;
+    });
+  });
+  renderCategoryManager();
+}
+
+function deleteCategory(catId) {
+  mutateActiveDoc((doc, now) => {
+    ensureEditableCustomCategories(doc, now);
+    const target = doc.customCategories.find((c) => c.id === catId);
+    if (!target) return;
+    target.deletedAt = now;
+    target.updatedAt = now;
+  });
+  if (state.activeCategoryFilter === catId) {
+    state.activeCategoryFilter = 'all';
+  }
+  renderCategoryManager();
+}
+
+function addCategoryFromForm(event) {
+  event.preventDefault();
+  const label = el.inputNewCatLabel.value.trim();
+  if (!label) return;
+  const emoji = el.inputNewCatEmoji.value || '🏷️';
+
+  mutateActiveDoc((doc, now) => {
+    ensureEditableCustomCategories(doc, now);
+    const maxOrder = doc.customCategories
+      .filter((c) => c.deletedAt === null)
+      .reduce((acc, c) => Math.max(acc, Number.isFinite(c.order) ? c.order : 0), -1);
+    doc.customCategories.push({
+      id: createCategoryId(label),
+      label: label.slice(0, 40),
+      emoji,
+      order: maxOrder + 1,
+      updatedAt: now,
+      deletedAt: null,
+    });
+    doc.schema = 2;
+  });
+
+  el.inputNewCatLabel.value = '';
+  renderCategoryManager();
+}
+
+function applyCategoryPreset(presetItems) {
+  mutateActiveDoc((doc, now) => {
+    ensureEditableCustomCategories(doc, now);
+    const presetIds = new Set(presetItems.map((p) => p.id));
+
+    // Soft-delete categories not in chosen preset (items stay safely under "Sonstiges")
+    for (const existing of doc.customCategories) {
+      if (!presetIds.has(existing.id) && existing.deletedAt === null) {
+        existing.deletedAt = now;
+        existing.updatedAt = now;
+      }
+    }
+
+    presetItems.forEach((p, idx) => {
+      const existing = doc.customCategories.find((c) => c.id === p.id);
+      if (existing) {
+        existing.label = p.label;
+        existing.emoji = p.emoji;
+        existing.order = idx;
+        existing.deletedAt = null;
+        existing.updatedAt = now;
+      } else {
+        doc.customCategories.push({
+          id: p.id,
+          label: p.label,
+          emoji: p.emoji,
+          order: idx,
+          updatedAt: now,
+          deletedAt: null,
+        });
+      }
+    });
+    doc.schema = 2;
+  });
+  state.activeCategoryFilter = 'all';
+  renderCategoryManager();
+  showToast('Kategorie-Vorlage übernommen', { durationMs: 2000 });
+}
+
+// --- Sync & SSE ---
+function stopSse() {
+  clearTimeout(sseReconnectTimer);
+  sseReconnectTimer = null;
+  if (activeSseController) {
+    activeSseController.abort();
+    activeSseController = null;
+  }
+}
+
+async function startSse() {
+  stopSse();
+  const entry = getActiveEntry();
+  if (!entry || !entry.existsOnServer || entry.deletedOnServer || !navigator.onLine) {
+    return;
+  }
+  if (!isWebCryptoAvailable()) return;
+
+  const listId = entry.listId;
+  const controller = new AbortController();
+  activeSseController = controller;
+
+  let secrets;
+  try {
+    secrets = await getSecrets(entry.masterKey);
+  } catch {
+    return;
+  }
+
+  let fatalError = false;
+  await subscribeListEvents({
+    listId,
+    authToken: secrets.authToken,
+    signal: controller.signal,
+    onReady: (data) => {
+      sseBackoffMs = 1500;
+      const current = state.entries[listId];
+      if (current && data?.version > current.version) {
+        syncActiveList();
+      }
+    },
+    onUpdate: (data) => {
+      const current = state.entries[listId];
+      if (current && data?.version > current.version) {
+        syncActiveList();
+      }
+    },
+    onDeleted: () => {
+      fatalError = true;
+      const current = state.entries[listId];
+      if (current) {
+        current.existsOnServer = false;
+        current.deletedOnServer = true;
+        persistEntry(current);
+        renderActiveList();
+        setSyncStatus('error', 'Auf Server gelöscht');
+      }
+    },
+    onError: (err) => {
+      if (err?.status === 403 || err?.status === 404) {
+        fatalError = true;
+        if (err.status === 404) {
+          const current = state.entries[listId];
+          if (current) {
+            current.existsOnServer = false;
+            current.deletedOnServer = true;
+            persistEntry(current);
+            renderActiveList();
+          }
+        }
+      }
+    },
+  });
+
+  if (controller.signal.aborted || fatalError || state.activeListId !== listId) {
+    return;
+  }
+
+  sseReconnectTimer = setTimeout(() => {
+    if (state.activeListId === listId && navigator.onLine) {
+      startSse();
+    }
+  }, sseBackoffMs);
+  sseBackoffMs = Math.min(sseBackoffMs * 1.8, 30_000);
+}
+
+async function syncActiveList({ allowRecreate = false } = {}) {
+  const entry = getActiveEntry();
+  if (!entry || !isWebCryptoAvailable()) return;
+
+  if (!navigator.onLine) {
+    setSyncStatus('offline', entry.dirty ? 'Offline (lokal gespeichert)' : 'Offline');
+    return;
+  }
+
+  if (syncInFlight) {
+    syncRequestedAgain = true;
+    return;
+  }
+
+  syncInFlight = true;
+  const listId = entry.listId;
+  setSyncStatus('syncing', 'Synchronisiert…');
+
+  try {
+    const secrets = await getSecrets(entry.masterKey);
+
+    if (!entry.existsOnServer) {
+      if (entry.deletedOnServer && !allowRecreate) {
+        setSyncStatus('error', 'Auf Server gelöscht');
+        return;
+      }
+
+      const blob = await encryptListPayload(secrets.encKey, listId, entry.doc);
+      const createRes = await createRemoteList({
+        listId,
+        authToken: secrets.authToken,
+        iv: blob.iv,
+        ciphertext: blob.ciphertext,
+      });
+
+      if (createRes.created) {
+        entry.version = createRes.data.version;
+        entry.existsOnServer = true;
+        entry.deletedOnServer = false;
+        entry.dirty = false;
+        entry.lastSyncedAt = createRes.data.updatedAt;
+        persistEntry(entry);
+        setSyncStatus('synced', 'Synchronisiert');
+        renderActiveList();
+        startSse();
+        return;
+      }
+
+      entry.existsOnServer = true;
+      entry.deletedOnServer = false;
+      persistEntry(entry);
+    }
+
+    if (entry.dirty) {
+      let attempts = 0;
+      while (attempts < 5) {
+        attempts += 1;
+        const latestLocal = state.entries[listId];
+        if (!latestLocal) return;
+
+        const blob = await encryptListPayload(secrets.encKey, listId, latestLocal.doc);
+        const putRes = await updateRemoteList({
+          listId,
+          authToken: secrets.authToken,
+          expectedVersion: Math.max(1, latestLocal.version || 1),
+          iv: blob.iv,
+          ciphertext: blob.ciphertext,
+        });
+
+        if (putRes.ok) {
+          latestLocal.version = putRes.data.version;
+          latestLocal.dirty = false;
+          latestLocal.existsOnServer = true;
+          latestLocal.deletedOnServer = false;
+          latestLocal.lastSyncedAt = putRes.data.updatedAt;
+          persistEntry(latestLocal);
+          setSyncStatus('synced', 'Synchronisiert');
+          if (!activeSseController) startSse();
+          return;
+        }
+
+        if (putRes.conflict && putRes.current) {
+          const remoteDoc = await decryptListPayload(secrets.encKey, listId, putRes.current);
+          latestLocal.doc = mergeListDocuments(latestLocal.doc, remoteDoc);
+          latestLocal.version = putRes.current.version;
+          persistEntry(latestLocal);
+          renderActiveList();
+          continue;
+        }
+      }
+      setSyncStatus('error', 'Konflikt – bitte erneut versuchen');
+      return;
+    }
+
+    const etag = entry.version > 0 ? `"v${entry.version}"` : null;
+    const fetchRes = await fetchRemoteList({ listId, authToken: secrets.authToken, etag });
+
+    if (fetchRes.notModified) {
+      setSyncStatus('synced', 'Synchronisiert');
+      if (!activeSseController) startSse();
+      return;
+    }
+
+    const remoteDoc = await decryptListPayload(secrets.encKey, listId, fetchRes.data);
+    entry.doc = entry.dirty
+      ? mergeListDocuments(entry.doc, remoteDoc)
+      : normalizeListDoc(remoteDoc);
+    entry.version = fetchRes.data.version;
+    entry.existsOnServer = true;
+    entry.deletedOnServer = false;
+    entry.lastSyncedAt = fetchRes.data.updatedAt;
+    persistEntry(entry);
+    renderActiveList();
+    setSyncStatus('synced', 'Synchronisiert');
+    if (!activeSseController) startSse();
+  } catch (err) {
+    if (err?.status === 404) {
+      entry.existsOnServer = false;
+      entry.deletedOnServer = true;
+      persistEntry(entry);
+      renderActiveList();
+      setSyncStatus('error', 'Auf Server gelöscht');
+      stopSse();
+    } else if (err?.status === 403) {
+      setSyncStatus('error', 'Ungültiger Schlüssel');
+      stopSse();
+    } else if (!navigator.onLine) {
+      setSyncStatus('offline', entry.dirty ? 'Offline (lokal gespeichert)' : 'Offline');
+    } else {
+      setSyncStatus('error', 'Verbindungsfehler');
+    }
+  } finally {
+    syncInFlight = false;
+    if (syncRequestedAgain) {
+      syncRequestedAgain = false;
+      schedulePush(100);
+    }
+  }
+}
+
+async function selectList(listId) {
+  if (!state.entries[listId]) return;
+  stopSse();
+  state.activeListId = listId;
+  state.activeCategoryFilter = 'all';
+  setActiveListId(listId);
+  const entry = state.entries[listId];
+  updateAddressHash(entry);
+  renderActiveList();
+  await syncActiveList();
+  startSse();
+}
+
+async function createNewList(title, emoji, kind, listCategoryId = null) {
+  if (!isWebCryptoAvailable()) {
+    showToast('Web Crypto API nicht verfügbar (HTTPS erforderlich).');
+    return;
+  }
+
+  const { listId, masterKey } = generateListCredentials();
+  const doc = createEmptyListDoc(title, emoji, Date.now(), kind);
+  const entry = {
+    listId,
+    masterKey,
+    doc,
+    version: 0,
+    dirty: true,
+    existsOnServer: false,
+    deletedOnServer: false,
+    lastSyncedAt: null,
+    addedAt: Date.now(),
+    listCategoryId: listCategoryId || null,
+  };
+
+  persistEntry(entry);
+  state.activeListId = listId;
+  state.activeCategoryFilter = 'all';
+  setActiveListId(listId);
+  updateAddressHash(entry);
+  renderActiveList();
+  await syncActiveList();
+}
+
+async function openSharedList(rawInput) {
+  if (!isWebCryptoAvailable()) {
+    return { ok: false, error: 'Web Crypto API nicht verfügbar (HTTPS erforderlich).' };
+  }
+
+  const parsed = parseShareInput(rawInput);
+  if (!parsed) {
+    return {
+      ok: false,
+      error: 'Ungültiger Link. Erwartet wird ein Format wie https://.../#id.schluessel',
+    };
+  }
+
+  const { listId, masterKey } = parsed;
+  const existing = state.entries[listId];
+  if (existing && existing.masterKey === masterKey) {
+    await selectList(listId);
+    return { ok: true };
+  }
+
+  setSyncStatus('syncing', 'Entschlüsselt…');
+  try {
+    const secrets = await getSecrets(masterKey);
+    const res = await fetchRemoteList({ listId, authToken: secrets.authToken });
+    const doc = await decryptListPayload(secrets.encKey, listId, res.data);
+    const entry = {
+      listId,
+      masterKey,
+      doc: normalizeListDoc(doc),
+      version: res.data.version,
+      dirty: false,
+      existsOnServer: true,
+      deletedOnServer: false,
+      lastSyncedAt: res.data.updatedAt,
+      addedAt: Date.now(),
+    };
+    persistEntry(entry);
+    state.activeListId = listId;
+    state.activeCategoryFilter = 'all';
+    setActiveListId(listId);
+    updateAddressHash(entry);
+    renderActiveList();
+    setSyncStatus('synced', 'Synchronisiert');
+    startSse();
+    showToast(`Liste „${entry.doc.title}“ geöffnet`);
+    return { ok: true };
+  } catch (err) {
+    if (err?.status === 404) {
+      return { ok: false, error: 'Diese Liste existiert nicht (oder wurde gelöscht).' };
+    }
+    if (err?.status === 403) {
+      return { ok: false, error: 'Der Schlüssel passt nicht zu dieser Liste.' };
+    }
+    return { ok: false, error: 'Liste konnte nicht geladen oder entschlüsselt werden.' };
+  }
+}
+
+function getShareBaseUrl() {
+  const dirPath = location.pathname.endsWith('/')
+    ? location.pathname
+    : `${location.pathname.slice(0, location.pathname.lastIndexOf('/') + 1)}`;
+  return `${location.origin}${dirPath}`;
+}
+
+async function openShareModal() {
+  const entry = getActiveEntry();
+  if (!entry) return;
+  const shareUrl = buildShareUrl(getShareBaseUrl(), entry.listId, entry.masterKey);
+  el.shareUrlInput.value = shareUrl;
+  el.shareKindLabel.textContent = getListKindMeta(entry.doc?.kind).label;
+  el.shareVersion.textContent = entry.version > 0 ? `v${entry.version}` : 'Noch lokal';
+  el.btnNativeShare.classList.toggle('hidden', typeof navigator.share !== 'function');
+
+  try {
+    const secrets = await getSecrets(entry.masterKey);
+    el.shareFingerprint.textContent = secrets.fingerprint;
+  } catch {
+    el.shareFingerprint.textContent = '----';
+  }
+
+  el.modalShare.showModal();
+}
+
+async function copyShareLink() {
+  const url = el.shareUrlInput.value;
+  try {
+    await navigator.clipboard.writeText(url);
+    showToast('Link mit Schlüssel kopiert');
+  } catch {
+    el.shareUrlInput.select();
+    document.execCommand('copy');
+    showToast('Link markiert / kopiert');
+  }
+}
+
+async function nativeShareLink() {
+  const entry = getActiveEntry();
+  if (!entry || typeof navigator.share !== 'function') return;
+  const url = buildShareUrl(getShareBaseUrl(), entry.listId, entry.masterKey);
+  const kindLabel = getListKindMeta(entry.doc?.kind).label;
+  try {
+    await navigator.share({
+      title: `${entry.doc.emoji} ${entry.doc.title}`,
+      text: `Gemeinsame ${kindLabel} „${entry.doc.title}“ (Ende-zu-Ende-verschlüsselt):`,
+      url,
+    });
+  } catch {
+    // User cancelled share sheet
+  }
+}
+
+function exportActiveListJson() {
+  const entry = getActiveEntry();
+  if (!entry) return;
+  const payload = {
+    exportedAt: new Date().toISOString(),
+    kind: normalizeListKind(entry.doc.kind),
+    title: entry.doc.title,
+    emoji: entry.doc.emoji,
+    categories: resolveListCategories(entry.doc),
+    items: getActiveItems(entry.doc),
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${entry.doc.title.replace(/[^\p{L}\p{N}_-]+/gu, '_').toLowerCase() || 'liste'}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  showToast('JSON-Backup heruntergeladen');
+}
+
+function removeActiveListLocally() {
+  const entry = getActiveEntry();
+  if (!entry) return;
+  stopSse();
+  const nextState = removeListEntry(entry.listId);
+  state.entries = nextState.lists;
+  state.activeListId = nextState.activeListId;
+  state.activeCategoryFilter = 'all';
+  el.modalShare.close();
+  updateAddressHash(getActiveEntry());
+  renderActiveList();
+  showToast('Liste auf diesem Gerät entfernt');
+  if (state.activeListId) {
+    syncActiveList();
+    startSse();
+  }
+}
+
+async function deleteActiveListOnServer() {
+  const entry = getActiveEntry();
+  if (!entry) return;
+  const confirmed = globalThis.confirm(
+    `Liste „${entry.doc.title}“ wirklich endgültig für alle Geräte vom Server löschen?`
+  );
+  if (!confirmed) return;
+
+  try {
+    if (entry.existsOnServer) {
+      const secrets = await getSecrets(entry.masterKey);
+      await deleteRemoteList({ listId: entry.listId, authToken: secrets.authToken });
+    }
+    stopSse();
+    const nextState = removeListEntry(entry.listId);
+    state.entries = nextState.lists;
+    state.activeListId = nextState.activeListId;
+    state.activeCategoryFilter = 'all';
+    el.modalShare.close();
+    updateAddressHash(getActiveEntry());
+    renderActiveList();
+    showToast('Liste für alle gelöscht');
+    if (state.activeListId) {
+      syncActiveList();
+      startSse();
+    }
+  } catch {
+    showToast('Löschen auf dem Server fehlgeschlagen (offline?).');
+  }
+}
+
+function openDrawer() {
+  renderDrawer();
+  el.drawerBackdrop.classList.remove('hidden');
+  el.drawer.classList.remove('hidden');
+}
+
+function closeDrawer() {
+  el.drawerBackdrop.classList.add('hidden');
+  el.drawer.classList.add('hidden');
+}
+
+function pickDefaultListCategoryId() {
+  if (
+    state.drawerCategoryFilter &&
+    state.drawerCategoryFilter !== 'all' &&
+    state.drawerCategoryFilter !== 'none' &&
+    state.listCategories.some((c) => c.id === state.drawerCategoryFilter)
+  ) {
+    return state.drawerCategoryFilter;
+  }
+  return state.listCategories[0]?.id ?? null;
+}
+
+function guessKindFromCategoryId(catId) {
+  const cat = getListCategoryMeta(catId);
+  const label = String(cat?.label || '').toLowerCase();
+  if (label.includes('to-do') || label.includes('todo') || label.includes('aufgabe')) {
+    return 'todo';
+  }
+  return 'shopping';
+}
+
+function openListMetaModal(mode) {
+  state.listMetaMode = mode;
+  if (mode === 'rename') {
+    const entry = getActiveEntry();
+    if (!entry) return;
+    el.modalListMetaTitle.textContent = 'Liste bearbeiten';
+    el.inputListTitle.value = entry.doc.title;
+    renderKindButtons(entry.doc.kind);
+    renderEmojiPicker(entry.doc.emoji || '📋');
+    populateListCategorySelect(entry.listCategoryId || null);
+    el.btnMetaOpenCategories.classList.remove('hidden');
+  } else {
+    const defaultCatId = pickDefaultListCategoryId();
+    const defaultKind = guessKindFromCategoryId(defaultCatId);
+    el.modalListMetaTitle.textContent = 'Neue Liste';
+    el.inputListTitle.value = '';
+    renderKindButtons(defaultKind);
+    renderEmojiPicker(defaultKind === 'todo' ? '✅' : '🛒');
+    populateListCategorySelect(defaultCatId);
+    el.btnMetaOpenCategories.classList.add('hidden');
+  }
+  el.modalListMeta.showModal();
+  setTimeout(() => el.inputListTitle.focus(), 40);
+}
+
+async function handleListMetaSubmit(event) {
+  event.preventDefault();
+  const title = el.inputListTitle.value.trim();
+  if (!title) return;
+  const kind = normalizeListKind(state.selectedKind);
+  const emoji = state.selectedEmoji || getListKindMeta(kind).emoji;
+  const listCategoryId = el.selectListCategory.value || null;
+  el.modalListMeta.close();
+
+  if (state.listMetaMode === 'rename') {
+    const active = getActiveEntry();
+    if (active) {
+      active.listCategoryId = listCategoryId;
+      persistEntry(active);
+    }
+    mutateActiveDoc((doc, now) => {
+      doc.title = title.slice(0, 80);
+      doc.titleUpdatedAt = now;
+      doc.emoji = emoji;
+      doc.emojiUpdatedAt = now;
+      if (doc.kind !== kind) {
+        doc.kind = kind;
+        doc.kindUpdatedAt = now;
+      }
+    });
+  } else {
+    await createNewList(title, emoji, kind, listCategoryId);
+  }
+}
+
+function openImportModal() {
+  el.inputImportLink.value = '';
+  el.importError.classList.add('hidden');
+  el.modalImport.showModal();
+  setTimeout(() => el.inputImportLink.focus(), 40);
+}
+
+async function handleImportSubmit(event) {
+  event.preventDefault();
+  el.importError.classList.add('hidden');
+  const result = await openSharedList(el.inputImportLink.value);
+  if (result.ok) {
+    el.modalImport.close();
+  } else {
+    el.importError.textContent = result.error;
+    el.importError.classList.remove('hidden');
+  }
+}
+
+function wireEvents() {
+  el.btnOpenDrawer.addEventListener('click', openDrawer);
+  el.btnCloseDrawer.addEventListener('click', closeDrawer);
+  el.drawerBackdrop.addEventListener('click', closeDrawer);
+
+  el.btnDrawerNewList.addEventListener('click', () => {
+    closeDrawer();
+    openListMetaModal('create');
+  });
+  el.btnDrawerImport.addEventListener('click', () => {
+    closeDrawer();
+    openImportModal();
+  });
+  el.btnDrawerListCats.addEventListener('click', () => {
+    closeDrawer();
+    openListCategoryManager();
+  });
+
+  el.btnMetaManageListCats.addEventListener('click', openListCategoryManager);
+  el.formAddListCategory.addEventListener('submit', addListCategoryFromForm);
+  el.btnRestoreDefaultListCats.addEventListener('click', restoreDefaultListCategories);
+  el.selectListCategory.addEventListener('change', () => {
+    if (state.listMetaMode === 'create') {
+      const guessed = guessKindFromCategoryId(el.selectListCategory.value || null);
+      renderKindButtons(guessed);
+      renderEmojiPicker(guessed === 'todo' ? '✅' : '🛒');
+    }
+  });
+
+  el.btnWelcomeCreateList.addEventListener('click', () => openListMetaModal('create'));
+  el.btnWelcomeImport.addEventListener('click', openImportModal);
+
+  el.btnEditTitle.addEventListener('click', () => openListMetaModal('rename'));
+  el.btnManageCategories.addEventListener('click', openCategoryManager);
+  el.btnMetaOpenCategories.addEventListener('click', () => {
+    el.modalListMeta.close();
+    openCategoryManager();
+  });
+  el.btnTheme.addEventListener('click', cycleTheme);
+  el.btnShare.addEventListener('click', openShareModal);
+  el.btnReupload.addEventListener('click', () => syncActiveList({ allowRecreate: true }));
+
+  for (const kindBtn of document.querySelectorAll('.kind-btn')) {
+    kindBtn.addEventListener('click', () => {
+      const nextKind = normalizeListKind(kindBtn.getAttribute('data-kind'));
+      renderKindButtons(nextKind);
+      if (state.listMetaMode === 'create') {
+        renderEmojiPicker(nextKind === 'todo' ? '✅' : '🛒');
+      }
+    });
+  }
+
+  el.addForm.addEventListener('submit', addItemFromInput);
+  el.formAddCategory.addEventListener('submit', addCategoryFromForm);
+
+  el.btnToggleCompleted.addEventListener('click', () => {
+    state.completedExpanded = !state.completedExpanded;
+    renderActiveList();
+  });
+  el.btnClearCompleted.addEventListener('click', clearCompletedItems);
+
+  el.formListMeta.addEventListener('submit', handleListMetaSubmit);
+  el.formImport.addEventListener('submit', handleImportSubmit);
+  el.formEditItem.addEventListener('submit', saveEditedItem);
+
+  el.btnDeleteItem.addEventListener('click', () => {
+    const id = state.editingItemId;
+    state.editingItemId = null;
+    el.modalEditItem.close();
+    if (id) deleteItemWithUndo(id);
+  });
+
+  el.btnCopyLink.addEventListener('click', copyShareLink);
+  el.btnNativeShare.addEventListener('click', nativeShareLink);
+  el.btnExportJson.addEventListener('click', exportActiveListJson);
+  el.btnRemoveLocal.addEventListener('click', removeActiveListLocally);
+  el.btnDeleteServer.addEventListener('click', deleteActiveListOnServer);
+
+  for (const closeBtn of document.querySelectorAll('[data-close-modal]')) {
+    closeBtn.addEventListener('click', () => {
+      const targetId = closeBtn.getAttribute('data-close-modal');
+      document.getElementById(targetId)?.close();
+    });
+  }
+
+  window.addEventListener('hashchange', async () => {
+    if (!location.hash) return;
+    const parsed = parseShareInput(location.hash);
+    if (!parsed) return;
+    const current = getActiveEntry();
+    if (current && current.listId === parsed.listId && current.masterKey === parsed.masterKey) {
+      return;
+    }
+    const result = await openSharedList(location.hash);
+    if (!result.ok) showToast(result.error);
+  });
+
+  window.addEventListener('online', () => {
+    if (getActiveEntry()) {
+      syncActiveList();
+      startSse();
+    }
+  });
+
+  window.addEventListener('offline', () => {
+    stopSse();
+    const entry = getActiveEntry();
+    if (entry) {
+      setSyncStatus('offline', entry.dirty ? 'Offline (lokal gespeichert)' : 'Offline');
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && getActiveEntry() && navigator.onLine) {
+      syncActiveList();
+      if (!activeSseController) startSse();
+    }
+  });
+
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    state.deferredInstallPrompt = event;
+    el.btnInstallPwa.classList.remove('hidden');
+  });
+
+  el.btnInstallPwa.addEventListener('click', async () => {
+    if (!state.deferredInstallPrompt) return;
+    state.deferredInstallPrompt.prompt();
+    await state.deferredInstallPrompt.userChoice;
+    state.deferredInstallPrompt = null;
+    el.btnInstallPwa.classList.add('hidden');
+  });
+}
+
+function registerServiceWorker() {
+  if ('serviceWorker' in navigator && isWebCryptoAvailable()) {
+    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
+      // Service worker registration failed (e.g. non-secure dev origin)
+    });
+  }
+}
+
+async function init() {
+  if (!isWebCryptoAvailable()) {
+    el.cryptoWarning.classList.remove('hidden');
+  }
+
+  populateNewCategoryEmojiSelect();
+  wireEvents();
+
+  const stored = loadState();
+  state.entries = stored.lists;
+  state.listCategories = stored.listCategories;
+  state.activeListId = stored.activeListId;
+  applyTheme(stored.theme);
+
+  registerServiceWorker();
+
+  if (location.hash && isWebCryptoAvailable()) {
+    const parsed = parseShareInput(location.hash);
+    if (parsed) {
+      const existing = state.entries[parsed.listId];
+      if (existing && existing.masterKey === parsed.masterKey) {
+        state.activeListId = parsed.listId;
+        setActiveListId(parsed.listId);
+        renderActiveList();
+        await syncActiveList();
+        startSse();
+        return;
+      }
+      const res = await openSharedList(location.hash);
+      if (res.ok) return;
+      showToast(res.error);
+    } else {
+      showToast('Ungültiger Listen-Link im Adressfeld.');
+    }
+  }
+
+  if (state.activeListId && state.entries[state.activeListId]) {
+    updateAddressHash(state.entries[state.activeListId]);
+    renderActiveList();
+    if (isWebCryptoAvailable()) {
+      await syncActiveList();
+      startSse();
+    }
+  } else {
+    const firstId = Object.keys(state.entries)[0] || null;
+    state.activeListId = firstId;
+    if (firstId) setActiveListId(firstId);
+    renderActiveList();
+    if (firstId && isWebCryptoAvailable()) {
+      updateAddressHash(state.entries[firstId]);
+      await syncActiveList();
+      startSse();
+    }
+  }
+}
+
+init();

@@ -1,0 +1,177 @@
+import { getDefaultPresetForKind, normalizeListKind } from './categories.js';
+
+const TOMBSTONE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function createItemId() {
+  if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export function createEmptyListDoc(
+  title = 'Einkaufsliste',
+  emoji = null,
+  now = Date.now(),
+  kind = 'shopping'
+) {
+  const safeKind = normalizeListKind(kind);
+  const defaultEmoji = safeKind === 'todo' ? '✅' : '🛒';
+  const defaultTitle = safeKind === 'todo' ? 'To-do-Liste' : 'Einkaufsliste';
+  return {
+    schema: 2,
+    kind: safeKind,
+    kindUpdatedAt: now,
+    title: String(title || defaultTitle).trim().slice(0, 80) || defaultTitle,
+    titleUpdatedAt: now,
+    emoji: String(emoji || defaultEmoji).slice(0, 8),
+    emojiUpdatedAt: now,
+    customCategories: getDefaultPresetForKind(safeKind, now),
+    items: [],
+  };
+}
+
+export function normalizeCategory(raw, fallbackOrder = 0) {
+  if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id.trim()) {
+    return null;
+  }
+  const id = raw.id.trim().slice(0, 48);
+  const label = String(raw.label ?? '').trim().slice(0, 40);
+  if (!label) return null;
+
+  return {
+    id,
+    label,
+    emoji: String(raw.emoji ?? '🏷️').trim().slice(0, 8) || '🏷️',
+    order: Number.isFinite(raw.order) ? raw.order : fallbackOrder,
+    updatedAt: Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0,
+    deletedAt: Number.isFinite(raw.deletedAt) ? raw.deletedAt : null,
+  };
+}
+
+export function normalizeItem(raw) {
+  if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id) {
+    return null;
+  }
+  const createdAt = Number.isFinite(raw.createdAt) ? raw.createdAt : 0;
+  const updatedAt = Number.isFinite(raw.updatedAt) ? raw.updatedAt : createdAt;
+  const deletedAt = Number.isFinite(raw.deletedAt) ? raw.deletedAt : null;
+
+  return {
+    id: raw.id,
+    name: String(raw.name ?? '').trim().slice(0, 140),
+    qty: String(raw.qty ?? '').trim().slice(0, 40),
+    category: String(raw.category ?? 'other').trim().slice(0, 48) || 'other',
+    note: String(raw.note ?? '').trim().slice(0, 240),
+    checked: Boolean(raw.checked),
+    createdAt,
+    updatedAt,
+    deletedAt,
+  };
+}
+
+export function normalizeListDoc(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return createEmptyListDoc();
+  }
+  const kind = normalizeListKind(raw.kind);
+  const customCategories = Array.isArray(raw.customCategories)
+    ? raw.customCategories.map((c, idx) => normalizeCategory(c, idx)).filter(Boolean)
+    : [];
+  const items = Array.isArray(raw.items) ? raw.items.map(normalizeItem).filter(Boolean) : [];
+  const defaultTitle = kind === 'todo' ? 'To-do-Liste' : 'Einkaufsliste';
+  const defaultEmoji = kind === 'todo' ? '✅' : '🛒';
+
+  return {
+    schema: customCategories.length > 0 || raw.schema === 2 ? 2 : 1,
+    kind,
+    kindUpdatedAt: Number.isFinite(raw.kindUpdatedAt) ? raw.kindUpdatedAt : 0,
+    title: String(raw.title ?? defaultTitle).trim().slice(0, 80) || defaultTitle,
+    titleUpdatedAt: Number.isFinite(raw.titleUpdatedAt) ? raw.titleUpdatedAt : 0,
+    emoji: String(raw.emoji ?? defaultEmoji).trim().slice(0, 8) || defaultEmoji,
+    emojiUpdatedAt: Number.isFinite(raw.emojiUpdatedAt) ? raw.emojiUpdatedAt : 0,
+    customCategories,
+    items,
+  };
+}
+
+function pickLwwValue(aVal, aTs, bVal, bTs) {
+  if (aTs > bTs) return { value: aVal, ts: aTs };
+  if (bTs > aTs) return { value: bVal, ts: bTs };
+  return aVal >= bVal ? { value: aVal, ts: aTs } : { value: bVal, ts: bTs };
+}
+
+function pickWinningRecord(a, b, extraTieBreak = null) {
+  if (a.updatedAt > b.updatedAt) return a;
+  if (b.updatedAt > a.updatedAt) return b;
+
+  const aDeleted = a.deletedAt !== null;
+  const bDeleted = b.deletedAt !== null;
+  if (aDeleted !== bDeleted) {
+    return aDeleted ? a : b;
+  }
+  if (extraTieBreak) {
+    const decided = extraTieBreak(a, b);
+    if (decided) return decided;
+  }
+  return JSON.stringify(a) >= JSON.stringify(b) ? a : b;
+}
+
+function mergeById(listA, listB, cutoff, extraTieBreak = null) {
+  const byId = new Map();
+  for (const entry of listA) {
+    const existing = byId.get(entry.id);
+    byId.set(entry.id, existing ? pickWinningRecord(existing, entry, extraTieBreak) : entry);
+  }
+  for (const entry of listB) {
+    const existing = byId.get(entry.id);
+    byId.set(entry.id, existing ? pickWinningRecord(existing, entry, extraTieBreak) : entry);
+  }
+  return Array.from(byId.values()).filter((e) => e.deletedAt === null || e.deletedAt > cutoff);
+}
+
+export function mergeListDocuments(localRaw, remoteRaw, now = Date.now()) {
+  const local = normalizeListDoc(localRaw);
+  const remote = normalizeListDoc(remoteRaw);
+
+  const kind = pickLwwValue(local.kind, local.kindUpdatedAt, remote.kind, remote.kindUpdatedAt);
+  const title = pickLwwValue(local.title, local.titleUpdatedAt, remote.title, remote.titleUpdatedAt);
+  const emoji = pickLwwValue(local.emoji, local.emojiUpdatedAt, remote.emoji, remote.emojiUpdatedAt);
+
+  const cutoff = now - TOMBSTONE_MAX_AGE_MS;
+
+  const customCategories = mergeById(local.customCategories, remote.customCategories, cutoff).sort(
+    (a, b) => {
+      if (a.order !== b.order) return a.order - b.order;
+      return a.id.localeCompare(b.id);
+    }
+  );
+
+  const items = mergeById(local.items, remote.items, cutoff, (a, b) => {
+    if (a.checked !== b.checked) return a.checked ? a : b;
+    return null;
+  }).sort((a, b) => {
+    if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+    return a.id.localeCompare(b.id);
+  });
+
+  return {
+    schema: customCategories.length > 0 || local.schema === 2 || remote.schema === 2 ? 2 : 1,
+    kind: kind.value,
+    kindUpdatedAt: kind.ts,
+    title: title.value,
+    titleUpdatedAt: title.ts,
+    emoji: emoji.value,
+    emojiUpdatedAt: emoji.ts,
+    customCategories,
+    items,
+  };
+}
+
+export function getActiveItems(doc) {
+  return (doc?.items || []).filter((item) => item.deletedAt === null && item.name.length > 0);
+}

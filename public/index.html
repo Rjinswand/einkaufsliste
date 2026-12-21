@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="theme-color" content="#0f766e" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0d2624" media="(prefers-color-scheme: dark)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Listen" />
+    <meta
+      name="description"
+      content="Ende-zu-Ende-verschlüsselte Einkaufs- und To-do-Listen ohne Login – teilbar per Link mit Schlüssel."
+    />
+    <title>Listen – Einkaufs- &amp; To-do-Liste (E2EE)</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="crypto-warning" class="banner banner-error hidden" role="alert">
+      <strong>Sichere Verbindung erforderlich:</strong>
+      Für die Ende-zu-Ende-Verschlüsselung benötigt dein Browser HTTPS (oder
+      <code>localhost</code>). Über unverschlüsseltes HTTP im Netzwerk ist
+      <code>Web Crypto</code> deaktiviert.
+    </div>
+
+    <div id="server-deleted-banner" class="banner banner-warn hidden" role="status">
+      <span>Diese Liste wurde vom Server gelöscht oder ist nicht mehr erreichbar.</span>
+      <button type="button" id="btn-reupload-list" class="btn btn-sm btn-secondary">
+        Neu hochladen
+      </button>
+    </div>
+
+    <header class="app-header">
+      <div class="header-inner">
+        <button
+          type="button"
+          id="btn-open-drawer"
+          class="icon-btn"
+          aria-label="Meine Listen öffnen"
+          title="Meine Listen"
+        >
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path
+              d="M4 6h16M4 12h16M4 18h10"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          id="btn-edit-title"
+          class="title-btn"
+          title="Liste bearbeiten"
+        >
+          <span id="active-list-emoji" class="list-emoji">🛒</span>
+          <span class="title-stack">
+            <span id="active-list-title" class="list-title">Listen</span>
+            <span id="sync-status" class="sync-status" data-state="idle">
+              <span class="sync-dot" aria-hidden="true"></span>
+              <span id="sync-status-text">Bereit</span>
+            </span>
+          </span>
+        </button>
+
+        <div class="header-actions">
+          <button
+            type="button"
+            id="btn-manage-categories"
+            class="icon-btn hidden"
+            aria-label="Bereiche in dieser Liste verwalten"
+            title="Bereiche in dieser Liste"
+          >
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path
+                d="M4 6h7v7H4V6Zm9 0h7v7h-7V6ZM4 15h7v5H4v-5Zm9 0h7v5h-7v-5Z"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.9"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            id="btn-theme"
+            class="icon-btn"
+            aria-label="Darstellung wechseln"
+            title="Darstellung wechseln"
+          >
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path
+                d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            id="btn-share"
+            class="btn btn-primary btn-share"
+            aria-label="Liste teilen und Sicherheit"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path
+                d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M16 6l-4-4-4 4M12 2v13"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span class="share-label">Teilen</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="app-main">
+      <!-- Welcome / Empty view when no list exists -->
+      <section id="welcome-view" class="welcome-card hidden">
+        <div class="welcome-icon" aria-hidden="true">🔒📋</div>
+        <h1>Private Einkaufs- &amp; To-do-Listen</h1>
+        <p class="welcome-sub">
+          Ohne Registrierung. Alle Listen werden auf deinem Gerät
+          <strong>Ende-zu-Ende-verschlüsselt</strong> (AES-256-GCM) und nur über deinen
+          Link mit Schlüssel geteilt. Der Server sieht niemals den Inhalt.
+        </p>
+        <div class="welcome-actions">
+          <button type="button" id="btn-welcome-create-list" class="btn btn-primary btn-lg">
+            + Neue Liste erstellen
+          </button>
+          <button type="button" id="btn-welcome-import" class="btn btn-secondary btn-lg">
+            Geteilten Link öffnen
+          </button>
+        </div>
+        <div class="welcome-hints">
+          <span>✓ Frei wählbare Kategorien (z. B. Einkaufen, To-do)</span>
+          <span>✓ Lokal im Browser gespeichert</span>
+          <span>✓ Web, Android &amp; iOS</span>
+        </div>
+      </section>
+
+      <!-- Active List view -->
+      <section id="list-view" class="hidden">
+        <form id="add-item-form" class="add-bar" autocomplete="off">
+          <div class="add-input-wrap">
+            <input
+              type="text"
+              id="add-item-input"
+              class="add-input"
+              placeholder="Artikel hinzufügen (z. B. 2 L Milch)"
+              maxlength="160"
+              enterkeyhint="done"
+              aria-label="Eintrag hinzufügen"
+            />
+            <select
+              id="add-category-select"
+              class="add-category"
+              aria-label="Kategorie wählen"
+              title="Kategorie (wird automatisch erkannt)"
+            >
+              <option value="auto">Auto</option>
+            </select>
+          </div>
+          <button type="submit" class="btn btn-primary add-submit" aria-label="Hinzufügen">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+              <path
+                d="M12 5v14M5 12h14"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.4"
+                stroke-linecap="round"
+              />
+            </svg>
+          </button>
+        </form>
+
+        <div id="category-filter-bar" class="filter-bar" role="tablist" aria-label="Kategorien filtern"></div>
+
+        <div id="items-empty" class="empty-state hidden">
+          <div class="empty-emoji" aria-hidden="true">✨</div>
+          <p class="empty-title">Alles erledigt oder noch leer</p>
+          <p id="items-empty-sub" class="empty-sub">
+            Füge oben deinen ersten Eintrag hinzu.
+          </p>
+        </div>
+
+        <div id="open-groups" class="groups-container"></div>
+
+        <section id="completed-section" class="completed-section hidden">
+          <div class="completed-header">
+            <button
+              type="button"
+              id="btn-toggle-completed"
+              class="completed-toggle"
+              aria-expanded="true"
+            >
+              <span class="chevron" aria-hidden="true">▾</span>
+              <span>Erledigt</span>
+              <span id="completed-count" class="count-pill">0</span>
+            </button>
+            <button type="button" id="btn-clear-completed" class="btn-link-danger">
+              Alle entfernen
+            </button>
+          </div>
+          <ul id="completed-list" class="item-list completed-list"></ul>
+        </section>
+      </section>
+    </main>
+
+    <!-- Listen Drawer -->
+    <div id="drawer-backdrop" class="backdrop hidden"></div>
+    <aside
+      id="lists-drawer"
+      class="drawer hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="drawer-title"
+    >
+      <div class="drawer-header">
+        <h2 id="drawer-title">Meine Listen</h2>
+        <button type="button" id="btn-close-drawer" class="icon-btn" aria-label="Schließen">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path
+              d="M6 6l12 12M18 6L6 18"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+      </div>
+      <div class="drawer-actions">
+        <button type="button" id="btn-drawer-new-list" class="btn btn-primary btn-sm">
+          + Neue Liste
+        </button>
+        <button type="button" id="btn-drawer-import" class="btn btn-secondary btn-sm">
+          Link öffnen
+        </button>
+      </div>
+      <div class="drawer-sub-actions drawer-sub-actions-single">
+        <button type="button" id="btn-drawer-list-cats" class="btn btn-secondary btn-sm btn-block">
+          ⚙ Kategorien verwalten
+        </button>
+      </div>
+      <div id="drawer-filter-pills" class="drawer-filter-pills" role="tablist" aria-label="Listen nach Kategorie filtern"></div>
+      <div id="drawer-lists" class="drawer-lists-container"></div>
+      <div class="drawer-footer">
+        <p class="drawer-note">
+          🔒 Deine Listen und Schlüssel liegen lokal in diesem Browser. Ein Konto ist nicht
+          erforderlich.
+        </p>
+        <button type="button" id="btn-install-pwa" class="btn btn-secondary btn-block hidden">
+          App installieren
+        </button>
+      </div>
+    </aside>
+
+    <!-- Modal: Create / Rename List -->
+    <dialog id="modal-list-meta" class="modal">
+      <form id="form-list-meta" method="dialog">
+        <h2 id="modal-list-meta-title">Neue Liste</h2>
+
+        <div class="field">
+          <span>Kategorie (nur in diesem Browser)</span>
+          <div class="select-with-action">
+            <select id="select-list-category" aria-label="Kategorie wählen"></select>
+            <button
+              type="button"
+              id="btn-meta-manage-list-cats"
+              class="btn btn-secondary btn-sm"
+              title="Kategorien anpassen"
+            >
+              ⚙
+            </button>
+          </div>
+          <p class="field-hint">
+            Ordne diese Liste einer deiner Kategorien zu (z. B. Einkaufen, To-do oder eigene).
+          </p>
+        </div>
+
+        <div class="field">
+          <span>Eingabe-Helfer</span>
+          <div class="kind-switcher" role="radiogroup" aria-label="Eingabe-Helfer">
+            <button type="button" class="kind-btn" data-kind="shopping">
+              🛒 Mengen erkennen
+            </button>
+            <button type="button" class="kind-btn" data-kind="todo">
+              ✅ Aufgaben-Text
+            </button>
+          </div>
+        </div>
+
+        <label class="field">
+          <span>Listenname</span>
+          <input
+            type="text"
+            id="input-list-title"
+            maxlength="80"
+            placeholder="z. B. Supermarkt, Discounter, Montag …"
+            required
+          />
+        </label>
+        <div class="field">
+          <span>Symbol</span>
+          <div id="emoji-picker" class="emoji-picker"></div>
+        </div>
+        <div class="modal-actions modal-actions-split">
+          <button
+            type="button"
+            id="btn-meta-open-categories"
+            class="btn btn-secondary btn-sm hidden"
+          >
+            Bereiche
+          </button>
+          <div class="modal-actions-right">
+            <button type="button" class="btn btn-secondary" data-close-modal="modal-list-meta">
+              Abbrechen
+            </button>
+            <button type="submit" class="btn btn-primary" id="btn-save-list-meta">
+              Speichern
+            </button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Modal: Manage List Categories (Browser-local categories like Einkaufen, To-do, ...) -->
+    <dialog id="modal-list-categories" class="modal modal-wide">
+      <div class="modal-content">
+        <div class="modal-header-row">
+          <h2>Kategorien verwalten</h2>
+          <button
+            type="button"
+            class="icon-btn"
+            data-close-modal="modal-list-categories"
+            aria-label="Schließen"
+          >
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path
+                d="M6 6l12 12M18 6L6 18"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+            </svg>
+          </button>
+        </div>
+        <p class="modal-desc">
+          Diese Kategorien (z. B. <strong>Einkaufen</strong>, <strong>To-do</strong> oder eigene)
+          werden nur in diesem Browser gespeichert. Jede Liste kann beliebig zugeordnet werden.
+        </p>
+
+        <ul id="list-cat-manager-list" class="cat-manager-list"></ul>
+
+        <form id="form-add-list-category" class="add-cat-form" autocomplete="off">
+          <select id="input-new-list-cat-emoji" class="cat-emoji-select" aria-label="Symbol"></select>
+          <input
+            type="text"
+            id="input-new-list-cat-label"
+            class="add-cat-input"
+            maxlength="40"
+            placeholder="Neue Kategorie (z. B. Urlaub, Haushalt)"
+            required
+          />
+          <button type="submit" class="btn btn-primary btn-sm">Anlegen</button>
+        </form>
+
+        <div class="modal-actions modal-actions-split">
+          <button type="button" id="btn-restore-default-list-cats" class="btn btn-secondary btn-sm">
+            Standard ergänzen
+          </button>
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-list-categories">
+            Fertig
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Modal: Manage Item Sections inside active list -->
+    <dialog id="modal-categories" class="modal modal-wide">
+      <div class="modal-content">
+        <div class="modal-header-row">
+          <h2>Bereiche in dieser Liste</h2>
+          <button
+            type="button"
+            class="icon-btn"
+            data-close-modal="modal-categories"
+            aria-label="Schließen"
+          >
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path
+                d="M6 6l12 12M18 6L6 18"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+            </svg>
+          </button>
+        </div>
+        <p class="modal-desc">
+          Ordne Einträge frei in eigene Bereiche ein. Gelöschte Kategorien behalten ihre
+          Einträge unter <em>Sonstiges</em>.
+        </p>
+
+        <div class="preset-section">
+          <span class="preset-label">Vorlagen:</span>
+          <div id="category-presets" class="preset-buttons"></div>
+        </div>
+
+        <ul id="category-manager-list" class="cat-manager-list"></ul>
+
+        <form id="form-add-category" class="add-cat-form" autocomplete="off">
+          <select id="input-new-cat-emoji" class="cat-emoji-select" aria-label="Symbol"></select>
+          <input
+            type="text"
+            id="input-new-cat-label"
+            class="add-cat-input"
+            maxlength="40"
+            placeholder="Neue Kategorie (z. B. Donnerstag)"
+            required
+          />
+          <button type="submit" class="btn btn-primary btn-sm">Hinzufügen</button>
+        </form>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-categories">
+            Fertig
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Modal: Import Share Link -->
+    <dialog id="modal-import" class="modal">
+      <form id="form-import" method="dialog">
+        <h2>Geteilte Liste öffnen</h2>
+        <p class="modal-desc">
+          Füge den geteilten Link (oder den Abschnitt nach <code>#</code>) hier ein. Der
+          Schlüssel wird nur lokal ausgewertet.
+        </p>
+        <label class="field">
+          <span>Link mit Schlüssel</span>
+          <input
+            type="text"
+            id="input-import-link"
+            placeholder="https://.../#id.schluessel"
+            autocomplete="off"
+            required
+          />
+        </label>
+        <p id="import-error" class="form-error hidden" role="alert"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-import">
+            Abbrechen
+          </button>
+          <button type="submit" class="btn btn-primary">Öffnen</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Modal: Share & Security -->
+    <dialog id="modal-share" class="modal modal-wide">
+      <div class="modal-content">
+        <div class="modal-header-row">
+          <h2>Teilen &amp; Sicherheit</h2>
+          <button
+            type="button"
+            class="icon-btn"
+            data-close-modal="modal-share"
+            aria-label="Schließen"
+          >
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path
+                d="M6 6l12 12M18 6L6 18"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+            </svg>
+          </button>
+        </div>
+
+        <p class="modal-desc">
+          Jeder mit diesem Link kann die Liste lesen und gemeinsam bearbeiten. Das
+          <code>#</code>-Fragment mit dem Schlüssel wird vom Browser <strong>nie</strong> an den
+          Server übertragen.
+        </p>
+
+        <div class="share-url-box">
+          <input
+            type="text"
+            id="share-url-input"
+            class="share-url-input"
+            readonly
+            aria-label="Teilen-Link"
+          />
+        </div>
+
+        <div class="share-buttons">
+          <button type="button" id="btn-copy-link" class="btn btn-primary">
+            Link kopieren
+          </button>
+          <button type="button" id="btn-native-share" class="btn btn-secondary hidden">
+            Teilen…
+          </button>
+        </div>
+
+        <div class="security-box">
+          <div class="security-row">
+            <span>Listentyp</span>
+            <strong id="share-kind-label">Einkaufsliste</strong>
+          </div>
+          <div class="security-row">
+            <span>Verschlüsselung</span>
+            <strong>AES-256-GCM + AAD</strong>
+          </div>
+          <div class="security-row">
+            <span>Schlüssel-Fingerabdruck</span>
+            <code id="share-fingerprint">----</code>
+          </div>
+          <div class="security-row">
+            <span>Server-Version</span>
+            <code id="share-version">-</code>
+          </div>
+          <div class="security-row">
+            <span>Klartext-Padding</span>
+            <strong>256-Byte-Blöcke</strong>
+          </div>
+        </div>
+
+        <div class="share-secondary-actions">
+          <button type="button" id="btn-export-json" class="btn btn-secondary btn-sm">
+            Backup exportieren (JSON)
+          </button>
+          <button type="button" id="btn-remove-local" class="btn btn-secondary btn-sm">
+            Nur hier entfernen
+          </button>
+          <button type="button" id="btn-delete-server" class="btn btn-danger btn-sm">
+            Für alle löschen
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Modal: Edit Item -->
+    <dialog id="modal-edit-item" class="modal">
+      <form id="form-edit-item" method="dialog">
+        <h2 id="edit-item-modal-title">Artikel bearbeiten</h2>
+        <label class="field">
+          <span id="edit-item-name-label">Artikel</span>
+          <input type="text" id="edit-item-name" maxlength="140" required />
+        </label>
+        <div class="field-row">
+          <label class="field">
+            <span id="edit-item-qty-label">Menge</span>
+            <input type="text" id="edit-item-qty" maxlength="40" placeholder="z. B. 2 L" />
+          </label>
+          <label class="field">
+            <span>Kategorie</span>
+            <select id="edit-item-category"></select>
+          </label>
+        </div>
+        <label class="field">
+          <span>Notiz</span>
+          <input type="text" id="edit-item-note" maxlength="240" placeholder="Optional" />
+        </label>
+        <div class="modal-actions modal-actions-split">
+          <button type="button" id="btn-delete-item" class="btn btn-danger">Löschen</button>
+          <div class="modal-actions-right">
+            <button type="button" class="btn btn-secondary" data-close-modal="modal-edit-item">
+              Abbrechen
+            </button>
+            <button type="submit" class="btn btn-primary">Speichern</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Toast / Undo bar -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite">
+      <span id="toast-message"></span>
+      <button type="button" id="toast-action" class="toast-action hidden"></button>
+    </div>
+
+    <script type="module" src="./js/app.js"></script>
+  </body>
+</html>

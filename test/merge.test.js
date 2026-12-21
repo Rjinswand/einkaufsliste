@@ -1,0 +1,161 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createEmptyListDoc, getActiveItems, mergeListDocuments, normalizeListDoc } from '../public/js/merge.js';
+
+describe('merge module (schema 2: kind + customCategories + items)', () => {
+  it('initializes shopping lists with Supermarkt/Discounter/Drogerie and todo lists with Mo/Di/Mi', () => {
+    const shopping = createEmptyListDoc('Woche', null, 1000, 'shopping');
+    assert.equal(shopping.schema, 2);
+    assert.equal(shopping.kind, 'shopping');
+    assert.deepEqual(
+      shopping.customCategories.map((c) => c.label),
+      ['Supermarkt', 'Discounter', 'Drogerie']
+    );
+
+    const todo = createEmptyListDoc('Aufgaben', null, 1000, 'todo');
+    assert.equal(todo.schema, 2);
+    assert.equal(todo.kind, 'todo');
+    assert.deepEqual(
+      todo.customCategories.map((c) => c.label),
+      ['Montag', 'Dienstag', 'Mittwoch']
+    );
+  });
+
+  it('normalizes legacy schema-1 lists seamlessly', () => {
+    const legacy = normalizeListDoc({
+      schema: 1,
+      title: 'Altliste',
+      titleUpdatedAt: 100,
+      emoji: '🛒',
+      emojiUpdatedAt: 100,
+      items: [{ id: '1', name: 'Milch', category: 'dairy', createdAt: 10, updatedAt: 10 }],
+    });
+    assert.equal(legacy.kind, 'shopping');
+    assert.deepEqual(legacy.customCategories, []);
+    assert.equal(legacy.items[0].category, 'dairy');
+  });
+
+  it('merges concurrently added items, list kind, and custom categories', () => {
+    const base = createEmptyListDoc('Woche', '✅', 1000, 'todo');
+    const devA = {
+      ...base,
+      kind: 'todo',
+      kindUpdatedAt: 1000,
+      customCategories: [
+        ...base.customCategories,
+        { id: 'donnerstag', label: 'Donnerstag', emoji: '📅', order: 3, updatedAt: 1500, deletedAt: null },
+      ],
+      items: [
+        { id: 'a1', name: 'Steuer', qty: '', category: 'montag', note: '', checked: false, createdAt: 1001, updatedAt: 1001, deletedAt: null },
+      ],
+    };
+    const devB = {
+      ...base,
+      kind: 'todo',
+      kindUpdatedAt: 1000,
+      customCategories: [
+        ...base.customCategories,
+        { id: 'freitag', label: 'Freitag', emoji: '📅', order: 4, updatedAt: 1600, deletedAt: null },
+      ],
+      items: [
+        { id: 'b1', name: 'Arzt', qty: '', category: 'dienstag', note: '', checked: false, createdAt: 1002, updatedAt: 1002, deletedAt: null },
+      ],
+    };
+
+    const ab = mergeListDocuments(devA, devB, 2000);
+    const ba = mergeListDocuments(devB, devA, 2000);
+
+    assert.deepEqual(ab, ba);
+    assert.equal(getActiveItems(ab).length, 2);
+    assert.deepEqual(
+      ab.customCategories.map((c) => c.id),
+      ['montag', 'dienstag', 'mittwoch', 'donnerstag', 'freitag']
+    );
+  });
+
+  it('uses LWW timestamps for edits, check state, and title changes', () => {
+    const docA = {
+      schema: 2,
+      kind: 'shopping',
+      kindUpdatedAt: 1000,
+      title: 'Alt',
+      titleUpdatedAt: 1000,
+      emoji: '🛒',
+      emojiUpdatedAt: 1000,
+      customCategories: [],
+      items: [
+        { id: 'x', name: 'Äpfel', qty: '1 kg', category: 'supermarkt', note: '', checked: true, createdAt: 900, updatedAt: 2000, deletedAt: null },
+      ],
+    };
+    const docB = {
+      schema: 2,
+      kind: 'shopping',
+      kindUpdatedAt: 1000,
+      title: 'Grillabend',
+      titleUpdatedAt: 1500,
+      emoji: '🔥',
+      emojiUpdatedAt: 1500,
+      customCategories: [],
+      items: [
+        { id: 'x', name: 'Äpfel', qty: '500g', category: 'supermarkt', note: '', checked: false, createdAt: 900, updatedAt: 1200, deletedAt: null },
+      ],
+    };
+
+    const ab = mergeListDocuments(docA, docB, 2500);
+    const ba = mergeListDocuments(docB, docA, 2500);
+
+    assert.equal(ab.title, 'Grillabend');
+    assert.equal(ab.emoji, '🔥');
+    assert.equal(ab.items[0].checked, true);
+    assert.equal(ab.items[0].qty, '1 kg');
+    assert.deepEqual(ab, ba);
+  });
+
+  it('respects newer tombstones and prunes expired tombstones', () => {
+    const now = 40 * 24 * 60 * 60 * 1000;
+    const oldDeleted = now - 35 * 24 * 60 * 60 * 1000;
+    const freshDeleted = now - 1000;
+
+    const docA = {
+      schema: 2,
+      kind: 'todo',
+      kindUpdatedAt: 1,
+      title: 'Test',
+      titleUpdatedAt: 1,
+      emoji: '✅',
+      emojiUpdatedAt: 1,
+      customCategories: [
+        { id: 'old-cat', label: 'Alt', emoji: '🏷️', order: 0, updatedAt: oldDeleted, deletedAt: oldDeleted },
+        { id: 'fresh-cat', label: 'Weg', emoji: '🏷️', order: 1, updatedAt: freshDeleted, deletedAt: freshDeleted },
+      ],
+      items: [
+        { id: 'old', name: 'Weg', qty: '', category: 'other', note: '', checked: false, createdAt: 1, updatedAt: oldDeleted, deletedAt: oldDeleted },
+        { id: 'fresh', name: 'Gerade gelöscht', qty: '', category: 'other', note: '', checked: false, createdAt: 2, updatedAt: freshDeleted, deletedAt: freshDeleted },
+      ],
+    };
+    const docB = {
+      schema: 2,
+      kind: 'todo',
+      kindUpdatedAt: 1,
+      title: 'Test',
+      titleUpdatedAt: 1,
+      emoji: '✅',
+      emojiUpdatedAt: 1,
+      customCategories: [
+        { id: 'fresh-cat', label: 'Weg', emoji: '🏷️', order: 1, updatedAt: 500, deletedAt: null },
+      ],
+      items: [
+        { id: 'fresh', name: 'Gerade gelöscht', qty: '', category: 'other', note: '', checked: false, createdAt: 2, updatedAt: 500, deletedAt: null },
+      ],
+    };
+
+    const merged = mergeListDocuments(docA, docB, now);
+    assert.equal(merged.items.length, 1);
+    assert.equal(merged.items[0].id, 'fresh');
+    assert.equal(merged.items[0].deletedAt, freshDeleted);
+    assert.equal(merged.customCategories.length, 1);
+    assert.equal(merged.customCategories[0].id, 'fresh-cat');
+    assert.equal(merged.customCategories[0].deletedAt, freshDeleted);
+    assert.equal(getActiveItems(merged).length, 0);
+  });
+});
