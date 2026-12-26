@@ -6,6 +6,32 @@ Eine schlanke, **ohne Login** nutzbare **Einkaufs- und To-do-Listen-App** für *
 
 Keine externen Laufzeit-Abhängigkeiten: basiert komplett auf Node.js 24 (`node:http`, `node:sqlite`, `node:crypto`, `node:test`) und nativen Web-Standards (ES-Module, Web Crypto API, Service Worker).
 
+## Screenshots
+
+<p align="center">
+  <img src="screenshots/02-shopping-list.png" alt="Einkaufsliste mit Mengen, einem Eintrag mit hoher Priorität und Erledigt-Bereich" width="820">
+</p>
+
+<table>
+  <tr>
+    <td><img src="screenshots/03-todo-list.png" alt="To-do-Liste mit offenen und erledigten Aufgaben" width="100%"><br><sub>To-do-Liste</sub></td>
+    <td><img src="screenshots/01-welcome.png" alt="Willkommensansicht ohne Listen" width="100%"><br><sub>Willkommensansicht (noch keine Listen)</sub></td>
+  </tr>
+  <tr>
+    <td><img src="screenshots/06-mobile-list.png" alt="Einkaufsliste auf dem Smartphone" width="100%"><br><sub>Einkaufsliste (mobil)</sub></td>
+    <td><img src="screenshots/04-lists-drawer.png" alt="Listen-Drawer auf dem Smartphone" width="100%"><br><sub>Meine Listen (mobil)</sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="screenshots/05-share-dialog.png" alt="Teilen-Dialog mit lokal erzeugtem QR-Code und Verschlüsselungsdetails" width="640"><br>
+  <sub>Teilen &amp; Sicherheit – QR-Code wird lokal im Browser erzeugt</sub>
+</p>
+
+<p align="center">
+  <img src="screenshots/07-shopping-list-dark.png" alt="Einkaufsliste im Dunkelmodus" width="820">
+</p>
+
 ## Features
 
 - **Frei wählbare Listen-Kategorien (nur im Browser gespeichert):**

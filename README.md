@@ -6,6 +6,32 @@ A lean **shopping and to-do list app** usable **without login**, for **web, Andr
 
 No external runtime dependencies: built entirely on Node.js 24 (`node:http`, `node:sqlite`, `node:crypto`, `node:test`) and native web standards (ES modules, Web Crypto API, service workers).
 
+## Screenshots
+
+<p align="center">
+  <img src="screenshots/02-shopping-list.png" alt="Shopping list with quantities, a high-priority item, and a completed section" width="820">
+</p>
+
+<table>
+  <tr>
+    <td><img src="screenshots/03-todo-list.png" alt="To-do list with open and completed tasks" width="100%"><br><sub>To-do list</sub></td>
+    <td><img src="screenshots/01-welcome.png" alt="Welcome screen without any lists yet" width="100%"><br><sub>Welcome screen (no lists yet)</sub></td>
+  </tr>
+  <tr>
+    <td><img src="screenshots/06-mobile-list.png" alt="Shopping list on a phone" width="100%"><br><sub>Shopping list (mobile)</sub></td>
+    <td><img src="screenshots/04-lists-drawer.png" alt="List drawer on a phone" width="100%"><br><sub>My lists (mobile)</sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="screenshots/05-share-dialog.png" alt="Share dialog with locally generated QR code and encryption details" width="640"><br>
+  <sub>Sharing &amp; security – QR code generated locally in the browser</sub>
+</p>
+
+<p align="center">
+  <img src="screenshots/07-shopping-list-dark.png" alt="Shopping list in dark mode" width="820">
+</p>
+
 ## Features
 
 - **Freely choosable list categories (stored only in the browser):**
