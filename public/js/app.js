@@ -35,6 +35,7 @@ import {
   groupListsByCategory,
   loadState,
   removeListEntry,
+  reorderListsInCategory,
   saveListCategories,
   saveListEntry,
   setActiveListId,
@@ -439,8 +440,52 @@ function renderDrawer() {
 
     for (const entry of group.entries) {
       const li = document.createElement('li');
+      li.dataset.listId = entry.listId;
       li.className =
         entry.listId === state.activeListId ? 'drawer-list-row active' : 'drawer-list-row';
+
+      const canReorderLists = group.entries.length >= 2;
+      const dragHandle = document.createElement('button');
+      dragHandle.type = 'button';
+      dragHandle.className = canReorderLists
+        ? 'drag-handle drawer-drag-handle'
+        : 'drag-handle drawer-drag-handle is-placeholder';
+      dragHandle.textContent = '⋮⋮';
+      if (canReorderLists) {
+        dragHandle.title = 'Ziehen zum Sortieren (oder Pfeiltasten ↑/↓)';
+        dragHandle.setAttribute('aria-label', `Liste ${entry.doc?.title || 'Liste'} sortieren`);
+        dragHandle.addEventListener('pointerdown', (ev) =>
+          startVerticalPointerDrag({
+            event: ev,
+            row: li,
+            handle: dragHandle,
+            listSelector: 'ul.drawer-list',
+            idKey: 'listId',
+            onReorder: reorderDrawerCategoryLists,
+          })
+        );
+        dragHandle.addEventListener('keydown', (ev) => {
+          const listEl = li.closest('ul.drawer-list');
+          if (!listEl) return;
+          if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {
+            ev.preventDefault();
+            const order = Array.from(listEl.children).map((r) => r.dataset.listId);
+            const idx = order.indexOf(entry.listId);
+            const swapIdx = idx + (ev.key === 'ArrowUp' ? -1 : 1);
+            if (idx === -1 || swapIdx < 0 || swapIdx >= order.length) return;
+            [order[idx], order[swapIdx]] = [order[swapIdx], order[idx]];
+            reorderDrawerCategoryLists(order);
+            document
+              .querySelector(
+                `.drawer-list-row[data-list-id="${CSS.escape(entry.listId)}"] .drawer-drag-handle`
+              )
+              ?.focus();
+          }
+        });
+      } else {
+        dragHandle.tabIndex = -1;
+        dragHandle.setAttribute('aria-hidden', 'true');
+      }
 
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -512,7 +557,7 @@ function renderDrawer() {
         }
       });
 
-      li.append(btn, assignSelect);
+      li.append(dragHandle, btn, assignSelect);
       ul.appendChild(li);
     }
 
@@ -585,15 +630,21 @@ function renderFilterBar(categories, openItems) {
   el.filterBar.appendChild(manageChip);
 }
 
-function startItemPointerDrag(event, li, handle) {
+function reorderDrawerCategoryLists(orderedListIds) {
+  const nextState = reorderListsInCategory(orderedListIds);
+  state.entries = nextState.lists;
+  renderDrawer();
+}
+
+function startVerticalPointerDrag({ event, row, handle, listSelector, idKey, onReorder }) {
   if (event.pointerType === 'mouse' && event.button !== 0) return;
-  const listEl = li.closest('ul.item-list');
+  const listEl = row.closest(listSelector);
   if (!listEl) return;
 
   const initialRows = Array.from(listEl.children);
   if (initialRows.length < 2) return;
 
-  const initialOrder = initialRows.map((row) => row.dataset.itemId);
+  const initialOrder = initialRows.map((r) => r.dataset[idKey]);
   event.preventDefault();
   try {
     handle.setPointerCapture?.(event.pointerId);
@@ -603,7 +654,7 @@ function startItemPointerDrag(event, li, handle) {
 
   let anchorY = event.clientY;
   listEl.classList.add('is-dragging');
-  li.classList.add('dragging');
+  row.classList.add('dragging');
 
   const cleanup = (commit) => {
     handle.removeEventListener('pointermove', onPointerMove);
@@ -614,53 +665,54 @@ function startItemPointerDrag(event, li, handle) {
     } catch {
       // ignore
     }
-    li.style.transform = '';
-    li.classList.remove('dragging');
+    row.style.transform = '';
+    row.classList.remove('dragging');
     listEl.classList.remove('is-dragging');
 
     if (commit) {
-      const nextOrder = Array.from(listEl.children).map((row) => row.dataset.itemId);
+      const nextOrder = Array.from(listEl.children).map((r) => r.dataset[idKey]);
       const changed = nextOrder.some((id, idx) => id !== initialOrder[idx]);
       if (changed) {
-        reorderActiveGroup(nextOrder);
+        onReorder(nextOrder);
       }
     } else {
-      // Revert visual order on cancel
-      const byId = new Map(Array.from(listEl.children).map((row) => [row.dataset.itemId, row]));
+      const byId = new Map(Array.from(listEl.children).map((r) => [r.dataset[idKey], r]));
       for (const id of initialOrder) {
-        const row = byId.get(id);
-        if (row) listEl.appendChild(row);
+        const elRow = byId.get(id);
+        if (elRow) listEl.appendChild(elRow);
       }
     }
   };
 
   const onPointerMove = (moveEvent) => {
     const dy = moveEvent.clientY - anchorY;
-    li.style.transform = `translate3d(0, ${dy}px, 0)`;
+    row.style.transform = `translate3d(0, ${dy}px, 0)`;
 
-    const draggedRect = li.getBoundingClientRect();
+    const draggedRect = row.getBoundingClientRect();
     const draggedCenterY = draggedRect.top + draggedRect.height / 2;
 
-    const siblings = Array.from(listEl.children).filter((row) => row !== li);
+    const siblings = Array.from(listEl.children).filter((r) => r !== row);
     for (const sibling of siblings) {
       const rect = sibling.getBoundingClientRect();
       const midY = rect.top + rect.height / 2;
-      const isAfterDragged = Boolean(li.compareDocumentPosition(sibling) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const isAfterDragged = Boolean(
+        row.compareDocumentPosition(sibling) & Node.DOCUMENT_POSITION_FOLLOWING
+      );
 
       if (isAfterDragged && draggedCenterY > midY) {
-        const beforeTop = li.getBoundingClientRect().top;
-        listEl.insertBefore(sibling, li);
-        const afterTop = li.getBoundingClientRect().top;
+        const beforeTop = row.getBoundingClientRect().top;
+        listEl.insertBefore(sibling, row);
+        const afterTop = row.getBoundingClientRect().top;
         anchorY += afterTop - beforeTop;
-        li.style.transform = `translate3d(0, ${moveEvent.clientY - anchorY}px, 0)`;
+        row.style.transform = `translate3d(0, ${moveEvent.clientY - anchorY}px, 0)`;
         break;
       }
       if (!isAfterDragged && draggedCenterY < midY) {
-        const beforeTop = li.getBoundingClientRect().top;
-        listEl.insertBefore(li, sibling);
-        const afterTop = li.getBoundingClientRect().top;
+        const beforeTop = row.getBoundingClientRect().top;
+        listEl.insertBefore(row, sibling);
+        const afterTop = row.getBoundingClientRect().top;
         anchorY += afterTop - beforeTop;
-        li.style.transform = `translate3d(0, ${moveEvent.clientY - anchorY}px, 0)`;
+        row.style.transform = `translate3d(0, ${moveEvent.clientY - anchorY}px, 0)`;
         break;
       }
     }
@@ -672,6 +724,17 @@ function startItemPointerDrag(event, li, handle) {
   handle.addEventListener('pointermove', onPointerMove);
   handle.addEventListener('pointerup', onPointerUp);
   handle.addEventListener('pointercancel', onPointerCancel);
+}
+
+function startItemPointerDrag(event, li, handle) {
+  startVerticalPointerDrag({
+    event,
+    row: li,
+    handle,
+    listSelector: 'ul.item-list',
+    idKey: 'itemId',
+    onReorder: reorderActiveGroup,
+  });
 }
 
 function reorderActiveGroup(orderedIds) {

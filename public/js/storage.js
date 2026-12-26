@@ -111,8 +111,29 @@ export function loadState() {
   return readRawState();
 }
 
+export function compareListEntries(a, b) {
+  const aHasOrder = Number.isFinite(a?.sortOrder);
+  const bHasOrder = Number.isFinite(b?.sortOrder);
+  if (aHasOrder && bHasOrder && a.sortOrder !== b.sortOrder) {
+    return a.sortOrder - b.sortOrder;
+  }
+  if (aHasOrder !== bHasOrder) {
+    return aHasOrder ? -1 : 1;
+  }
+  const timeDiff = (b?.addedAt || 0) - (a?.addedAt || 0);
+  if (timeDiff !== 0) return timeDiff;
+  return String(a?.listId || '').localeCompare(String(b?.listId || ''));
+}
+
 export function saveListEntry(entry) {
   const state = readRawState();
+  const existing = state.lists[entry.listId];
+  const sortOrder = Number.isFinite(entry.sortOrder)
+    ? entry.sortOrder
+    : Number.isFinite(existing?.sortOrder)
+      ? existing.sortOrder
+      : null;
+
   state.lists[entry.listId] = {
     listId: entry.listId,
     masterKey: entry.masterKey,
@@ -127,9 +148,26 @@ export function saveListEntry(entry) {
       typeof entry.listCategoryId === 'string' && entry.listCategoryId.trim()
         ? entry.listCategoryId.trim()
         : null,
+    ...(sortOrder !== null ? { sortOrder } : {}),
   };
   writeRawState(state);
   return state.lists[entry.listId];
+}
+
+export function reorderListsInCategory(orderedListIds) {
+  const state = readRawState();
+  if (!Array.isArray(orderedListIds) || orderedListIds.length < 2) {
+    return state;
+  }
+  let idx = 0;
+  for (const listId of orderedListIds) {
+    const entry = state.lists[listId];
+    if (!entry) continue;
+    entry.sortOrder = idx;
+    idx += 1;
+  }
+  writeRawState(state);
+  return state;
 }
 
 export function assignListCategory(listId, listCategoryId) {
@@ -190,9 +228,7 @@ export function setThemePreference(theme) {
 export function groupListsByCategory(entries, listCategories, categoryFilterId = 'all') {
   const sortedCats = sortListCategories(listCategories);
   const validIds = new Set(sortedCats.map((c) => c.id));
-  const allEntries = Object.values(entries || {}).sort(
-    (a, b) => (b.addedAt || 0) - (a.addedAt || 0)
-  );
+  const allEntries = Object.values(entries || {}).sort(compareListEntries);
 
   const groups = [];
 

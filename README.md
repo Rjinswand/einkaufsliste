@@ -8,7 +8,7 @@ Keine externen Laufzeit-Abhängigkeiten: basiert komplett auf Node.js 24 (`node:
 
 - **Frei wählbare Listen-Kategorien (nur im Browser gespeichert):**
   - Standardmäßig sind **`🛒 Einkaufen`** und **`✅ To-do`** angelegt – sie können über *„Meine Listen → ⚙ Kategorien verwalten“* (oder per `⚙`-Button beim Anlegen/Bearbeiten einer Liste) völlig frei umbenannt, sortiert (`↑`/`↓`), gelöscht oder um eigene Kategorien (z. B. *Urlaub*, *Haushalt*, *Arbeit*) ergänzt werden.
-  - Jede Liste (z. B. *Supermarkt*, *Discounter*, *Drogerie* → **Einkaufen**; *Montag*, *Dienstag*, *Mittwoch* → **To-do**) lässt sich jederzeit per Dropdown direkt im Seitenmenü oder im Bearbeiten-Dialog einer beliebigen Kategorie (oder *Ohne Kategorie*) zuordnen.
+  - Jede Liste (z. B. *Supermarkt*, *Discounter*, *Drogerie* → **Einkaufen**; *Montag*, *Dienstag*, *Mittwoch* → **To-do**) lässt sich jederzeit per Dropdown direkt im Seitenmenü oder im Bearbeiten-Dialog einer beliebigen Kategorie (oder *Ohne Kategorie*) zuordnen – und innerhalb der Kategorie per **Drag & Drop** (`⋮⋮`) oder Pfeiltasten (`↑`/`↓`) sortieren.
   - Die Filter-Leiste im Seitenmenü passt sich dynamisch an deine Kategorien an. Da alles lokal in `localStorage` liegt, erfährt der Server nichts davon.
 - **Optionaler Eingabe-Helfer & Bereiche pro Liste:**
   - Beim Anlegen/Bearbeiten einer Liste lässt sich wählen, ob führende Mengen automatisch erkannt werden (*Einkaufen*: `2 L Milch`) oder der Text unverändert als Aufgabe übernommen wird (*To-do*: `3 E-Mails beantworten`).

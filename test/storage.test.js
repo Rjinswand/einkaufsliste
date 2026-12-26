@@ -6,6 +6,7 @@ import {
   createListCategoryId,
   groupListsByCategory,
   loadState,
+  reorderListsInCategory,
   saveListCategories,
   saveListEntry,
 } from '../public/js/storage.js';
@@ -109,5 +110,58 @@ describe('storage module (browser-local categories: Einkaufen, To-do, custom)', 
     assert.equal(groups.length, 1);
     assert.equal(groups[0].category.label, 'Ohne Kategorie');
     assert.equal(groups[0].entries[0].doc.title, 'Drogerie');
+  });
+
+  it('reorders lists within a category and preserves sortOrder on reload and updates', () => {
+    saveListEntry({
+      listId: 'list_supermarkt',
+      masterKey: 'a'.repeat(43),
+      doc: { schema: 2, title: 'Supermarkt', items: [] },
+      listCategoryId: 'lcat-einkaufen',
+      addedAt: 100,
+    });
+    saveListEntry({
+      listId: 'list_discounter',
+      masterKey: 'b'.repeat(43),
+      doc: { schema: 2, title: 'Discounter', items: [] },
+      listCategoryId: 'lcat-einkaufen',
+      addedAt: 200,
+    });
+    saveListEntry({
+      listId: 'list_drogerie',
+      masterKey: 'c'.repeat(43),
+      doc: { schema: 2, title: 'Drogerie', items: [] },
+      listCategoryId: 'lcat-einkaufen',
+      addedAt: 300,
+    });
+    saveListEntry({
+      listId: 'list_montag',
+      masterKey: 'd'.repeat(43),
+      doc: { schema: 2, title: 'Montag', items: [] },
+      listCategoryId: 'lcat-todo',
+      addedAt: 400,
+    });
+
+    // Default order is newest first
+    const before = groupListsByCategory(loadState().lists, loadState().listCategories, 'lcat-einkaufen');
+    assert.deepEqual(
+      before[0].entries.map((e) => e.listId),
+      ['list_drogerie', 'list_discounter', 'list_supermarkt']
+    );
+
+    // Custom drag-and-drop order
+    reorderListsInCategory(['list_supermarkt', 'list_drogerie', 'list_discounter']);
+
+    // Saving updated doc without explicit sortOrder keeps existing sortOrder
+    const existing = loadState().lists['list_supermarkt'];
+    saveListEntry({ ...existing, doc: { schema: 2, title: 'Supermarkt Neu', items: [] } });
+
+    const reloaded = loadState();
+    const after = groupListsByCategory(reloaded.lists, reloaded.listCategories, 'lcat-einkaufen');
+    assert.deepEqual(
+      after[0].entries.map((e) => e.listId),
+      ['list_supermarkt', 'list_drogerie', 'list_discounter']
+    );
+    assert.equal(reloaded.lists['list_montag'].sortOrder, undefined);
   });
 });
