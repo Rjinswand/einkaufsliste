@@ -5,3 +5,7 @@ data/
 *.sqlite-wal
 .env
 .DS_Store
+# Docker/TLS: niemals private Schluessel committen
+certs/*.pem
+certs/*.key
+certbot/

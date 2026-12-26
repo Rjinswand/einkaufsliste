@@ -1,0 +1,71 @@
+# Einkaufsliste – App + nginx Reverse Proxy (TLS optional, s. .env.example)
+#
+# Start (HTTP-only, nur lokal/LAN):
+#   cp .env.example .env   # optional anpassen
+#   docker compose up -d --build
+#
+# Start mit HTTPS:
+#   Zertifikate nach ./certs legen (fullchain.pem + privkey.pem, z. B. von
+#   Let's Encrypt) bzw. CERTS_DIR/TLS_*_FILE in .env setzen, dann:
+#   docker compose up -d --build
+#   -> Port 80 leitet auf HTTPS (443) um, App ist nur intern (kein Host-Port).
+#
+# Logs/Status:  docker compose logs -f   |   docker compose ps
+# Stoppen:      docker compose down      (Daten bleiben in ./data)
+#
+# Alternative für die SQLite-Daten statt Bind-Mount ./data:
+#   Volumes-Zeile der App ersetzen durch  - app-data:/app/data
+#   und unter `volumes:` ganz unten  app-data:  eintragen (dann NICHT die
+#   vorhandene ./data/einkaufsliste.sqlite weiterverwenden).
+
+services:
+  app:
+    build: .
+    image: einkaufsliste:latest
+    container_name: einkaufsliste-app
+    restart: unless-stopped
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      DB_PATH: "/app/data/einkaufsliste.sqlite"
+      # Hinter nginx: X-Forwarded-For/-Proto fuer Rate-Limit-IP vertrauen
+      TRUST_PROXY: "1"
+      RATE_LIMIT_MAX: "${RATE_LIMIT_MAX:-180}"
+      RATE_LIMIT_WINDOW_MS: "${RATE_LIMIT_WINDOW_MS:-60000}"
+      RETENTION_DAYS: "${RETENTION_DAYS:-0}"
+    volumes:
+      - ./data:/app/data
+    # Kein `ports:` – die App ist nur ueber den nginx-Container erreichbar.
+    expose:
+      - "3000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: einkaufsliste-nginx
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    environment:
+      # z. B. einkaufsliste.example.com (Standard "_" = Catch-all)
+      SERVER_NAME: "${SERVER_NAME:-_}"
+      TLS_CERT_FILE: "${TLS_CERT_FILE:-/etc/nginx/certs/fullchain.pem}"
+      TLS_KEY_FILE: "${TLS_KEY_FILE:-/etc/nginx/certs/privkey.pem}"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/entrypoint.d/10-render-config.sh:/docker-entrypoint.d/10-render-config.sh:ro
+      - ./nginx/templates:/etc/nginx/templates-custom:ro
+      # TLS-Zertifikate (read-only). CERTS_DIR zeigt auf den Host-Ordner mit
+      # fullchain.pem/privkey.pem, z. B. ./certs oder /etc/letsencrypt/live/<domain>
+      - ${CERTS_DIR:-./certs}:/etc/nginx/certs:ro
+      # Webroot fuer Let's-Encrypt-Challenges (Host-certbot), optional:
+      - ./certbot/www:/var/www/certbot:ro
+    security_opt:
+      - no-new-privileges:true

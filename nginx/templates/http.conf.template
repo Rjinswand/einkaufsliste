@@ -1,0 +1,63 @@
+# HTTP-only Server-Block (Fallback, wenn KEIN TLS-Zertifikat eingebunden ist).
+# Wird von 10-render-config.sh nach /etc/nginx/conf.d/default.conf gerendert.
+# Hinweis: Für Smartphones/PWA (Secure Context) wird HTTPS benötigt – für
+# Produktion unbedingt Zertifikate einbinden (siehe https.conf.template).
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name ${SERVER_NAME};
+
+    # Let's-Encrypt-Challenge (Webroot, z. B. Host-certbot) – bleibt erreichbar.
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+        try_files $uri =404;
+    }
+
+    # Server-Sent Events: ungepuffert + lange Timeouts (Heartbeat der App: 25s).
+    location ~ ^/api/lists/[^/]+/events$ {
+        proxy_pass http://app:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_cache off;
+        chunked_transfer_encoding on;
+        proxy_connect_timeout 10s;
+        proxy_send_timeout 3600s;
+        proxy_read_timeout 3600s;
+    }
+
+    # API (inkl. grosser verschlüsselter Blobs, bis 720 KB lt. App).
+    location /api/ {
+        proxy_pass http://app:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_connect_timeout 10s;
+        proxy_send_timeout 60s;
+        proxy_read_timeout 60s;
+        client_max_body_size 2m;
+    }
+
+    # Statische PWA + Fallback auf die Node-App selbst.
+    location / {
+        proxy_pass http://app:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_connect_timeout 10s;
+        proxy_send_timeout 60s;
+        proxy_read_timeout 60s;
+    }
+}
