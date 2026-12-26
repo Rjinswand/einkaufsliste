@@ -2659,14 +2659,29 @@ async function deleteActiveListOnServer() {
   }
 }
 
+const desktopSidebarQuery = window.matchMedia('(min-width: 960px)');
+
+function syncDrawerAccessibility() {
+  if (desktopSidebarQuery.matches) {
+    el.drawerBackdrop.classList.add('hidden');
+    el.drawer.setAttribute('role', 'complementary');
+    el.drawer.removeAttribute('aria-modal');
+  } else {
+    el.drawer.setAttribute('role', 'dialog');
+    el.drawer.setAttribute('aria-modal', 'true');
+  }
+}
+
 function openDrawer() {
   renderDrawer();
+  if (desktopSidebarQuery.matches) return;
   el.drawerBackdrop.classList.remove('hidden');
   el.drawer.classList.remove('hidden');
 }
 
 function closeDrawer() {
   el.drawerBackdrop.classList.add('hidden');
+  if (desktopSidebarQuery.matches) return;
   el.drawer.classList.add('hidden');
 }
 
@@ -2941,6 +2956,8 @@ async function init() {
   }
 
   populateNewCategoryEmojiSelect();
+  syncDrawerAccessibility();
+  desktopSidebarQuery.addEventListener?.('change', syncDrawerAccessibility);
   wireEvents();
 
   const stored = loadState();

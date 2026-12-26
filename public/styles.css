@@ -1871,3 +1871,55 @@ body.has-selection .toast {
     grid-template-columns: 1fr;
   }
 }
+
+/* Desktop / wide viewport: permanent left sidebar for "Meine Listen" */
+@media (min-width: 960px) {
+  :root {
+    --sidebar-width: 316px;
+  }
+
+  body {
+    padding-left: var(--sidebar-width);
+  }
+
+  #lists-drawer.drawer {
+    display: flex !important;
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: var(--sidebar-width);
+    z-index: 25;
+    box-shadow: none;
+    border-right: 1px solid var(--border);
+  }
+
+  #drawer-backdrop {
+    display: none !important;
+  }
+
+  #btn-open-drawer,
+  #btn-close-drawer {
+    display: none;
+  }
+
+  .header-inner,
+  .app-main {
+    max-width: 760px;
+  }
+
+  .app-main {
+    padding-left: 1.5rem;
+    padding-right: 1.5rem;
+  }
+
+  .bulk-bar {
+    left: calc(var(--sidebar-width) + (100% - var(--sidebar-width)) / 2);
+    width: min(640px, calc(100vw - var(--sidebar-width) - 2.4rem));
+  }
+
+  .toast {
+    left: calc(var(--sidebar-width) + (100% - var(--sidebar-width)) / 2);
+    max-width: min(calc(100vw - var(--sidebar-width) - 2.4rem), 460px);
+  }
+}
