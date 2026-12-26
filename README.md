@@ -96,3 +96,7 @@ All endpoints (except `/api/health`) expect `Authorization: Bearer <authToken>`.
 - **Local device storage:** So that the app works without login, list ID and key are stored locally in the browser (`localStorage`). Anyone with access to your unlocked device/browser profile can open the lists stored there.
 - **Link security:** The share link *is* the key. Share it only via trusted channels (e.g. end-to-end encrypted messengers).
 - **Key loss:** Since the server never knows the key, there is no "forgot password" – if the link has been deleted on all devices, the list cannot be recovered.
+
+## License
+
+This project is licensed under the MIT License – see [LICENSE.md](LICENSE.md).

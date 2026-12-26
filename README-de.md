@@ -96,3 +96,7 @@ Alle Endpunkte (außer `/api/health`) erwarten `Authorization: Bearer <authToken
 - **Lokaler Gerätespeicher:** Damit die App ohne Login funktioniert, liegen Listen-ID und Schlüssel lokal im Browser (`localStorage`). Wer Zugriff auf dein entsperrtes Gerät/Browserprofil hat, kann die dort gespeicherten Listen öffnen.
 - **Link-Sicherheit:** Der Share-Link *ist* der Schlüssel. Teile ihn nur über vertrauenswürdige Kanäle (z. B. Ende-zu-Ende-verschlüsselte Messenger).
 - **Schlüsselverlust:** Da der Server den Schlüssel nie kennt, gibt es kein „Passwort vergessen“ – ist der Link auf allen Geräten gelöscht, ist die Liste nicht wiederherstellbar.
+
+## Lizenz
+
+Dieses Projekt steht unter der MIT-Lizenz – siehe [LICENSE.md](LICENSE.md).
