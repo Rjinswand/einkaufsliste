@@ -258,9 +258,12 @@
           Link öffnen
         </button>
       </div>
-      <div class="drawer-sub-actions drawer-sub-actions-single">
-        <button type="button" id="btn-drawer-list-cats" class="btn btn-secondary btn-sm btn-block">
-          ⚙ Kategorien verwalten
+      <div class="drawer-sub-actions">
+        <button type="button" id="btn-drawer-list-cats" class="btn btn-secondary btn-sm">
+          ⚙ Kategorien
+        </button>
+        <button type="button" id="btn-drawer-share-multi" class="btn btn-secondary btn-sm">
+          Mehrere teilen
         </button>
       </div>
       <div id="drawer-filter-pills" class="drawer-filter-pills" role="tablist" aria-label="Listen nach Kategorie filtern"></div>
@@ -458,18 +461,18 @@
       <form id="form-import" method="dialog">
         <h2>Geteilte Liste öffnen</h2>
         <p class="modal-desc">
-          Füge den geteilten Link (oder den Abschnitt nach <code>#</code>) hier ein. Der
-          Schlüssel wird nur lokal ausgewertet.
+          Füge einen einzelnen Link, einen <strong>Sammel-Link</strong> (<code>#bundle=...</code>)
+          oder mehrere Links untereinander ein. Die Schlüssel werden nur lokal ausgewertet.
         </p>
         <label class="field">
-          <span>Link mit Schlüssel</span>
-          <input
-            type="text"
+          <span>Link(s) mit Schlüssel</span>
+          <textarea
             id="input-import-link"
-            placeholder="https://.../#id.schluessel"
+            rows="3"
+            placeholder="https://.../#id.schluessel oder #bundle=..."
             autocomplete="off"
             required
-          />
+          ></textarea>
         </label>
         <p id="import-error" class="form-error hidden" role="alert"></p>
         <div class="modal-actions">
@@ -479,6 +482,68 @@
           <button type="submit" class="btn btn-primary">Öffnen</button>
         </div>
       </form>
+    </dialog>
+
+    <!-- Modal: Share Multiple Lists -->
+    <dialog id="modal-share-multi" class="modal modal-wide">
+      <div class="modal-content">
+        <div class="modal-header-row">
+          <h2>Mehrere Listen teilen</h2>
+          <button
+            type="button"
+            class="icon-btn"
+            data-close-modal="modal-share-multi"
+            aria-label="Schließen"
+          >
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path
+                d="M6 6l12 12M18 6L6 18"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+            </svg>
+          </button>
+        </div>
+
+        <p class="modal-desc">
+          Wähle die Listen aus, die du zusammen weitergeben möchtest. Alle Schlüssel bleiben im
+          <code>#</code>-Fragment – der Server sieht weder Inhalt noch Gruppierung.
+        </p>
+
+        <div id="multi-share-quick-select" class="preset-buttons multi-share-quick"></div>
+
+        <ul id="multi-share-list" class="multi-share-list"></ul>
+
+        <p id="multi-share-count" class="field-hint multi-share-count">0 Listen ausgewählt</p>
+
+        <div class="share-url-box">
+          <input
+            type="text"
+            id="multi-share-url-input"
+            class="share-url-input"
+            readonly
+            placeholder="Mindestens eine Liste auswählen …"
+            aria-label="Sammel-Link"
+          />
+        </div>
+
+        <div class="share-buttons">
+          <button type="button" id="btn-copy-bundle-link" class="btn btn-primary" disabled>
+            Sammel-Link kopieren
+          </button>
+          <button type="button" id="btn-native-share-bundle" class="btn btn-secondary hidden" disabled>
+            Teilen…
+          </button>
+        </div>
+
+        <div class="share-secondary-actions">
+          <button type="button" id="btn-copy-individual-links" class="btn btn-secondary btn-sm" disabled>
+            Einzel-Links kopieren
+          </button>
+        </div>
+      </div>
     </dialog>
 
     <!-- Modal: Share & Security -->
@@ -553,6 +618,9 @@
         </div>
 
         <div class="share-secondary-actions">
+          <button type="button" id="btn-open-share-multi-from-share" class="btn btn-secondary btn-sm">
+            Mehrere Listen teilen…
+          </button>
           <button type="button" id="btn-export-json" class="btn btn-secondary btn-sm">
             Backup exportieren (JSON)
           </button>
@@ -580,7 +648,7 @@
             <input type="text" id="edit-item-qty" maxlength="40" placeholder="z. B. 2 L" />
           </label>
           <label class="field">
-            <span>Kategorie</span>
+            <span>Bereich</span>
             <select id="edit-item-category"></select>
           </label>
         </div>
@@ -599,6 +667,68 @@
         </div>
       </form>
     </dialog>
+
+    <!-- Modal: Move / Copy Selected Items to another list -->
+    <dialog id="modal-transfer-items" class="modal">
+      <div class="modal-content">
+        <div class="modal-header-row">
+          <h2 id="transfer-modal-title">Einträge verschieben</h2>
+          <button
+            type="button"
+            class="icon-btn"
+            data-close-modal="modal-transfer-items"
+            aria-label="Schließen"
+          >
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path
+                d="M6 6l12 12M18 6L6 18"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+            </svg>
+          </button>
+        </div>
+        <p id="transfer-modal-desc" class="modal-desc">
+          Wähle die Zielliste aus:
+        </p>
+        <ul id="transfer-target-list" class="transfer-target-list"></ul>
+        <div id="transfer-empty-hint" class="transfer-empty-hint hidden">
+          <p>Du hast noch keine zweite Liste angelegt.</p>
+          <button type="button" id="btn-transfer-create-list" class="btn btn-primary btn-sm">
+            + Neue Liste erstellen
+          </button>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-transfer-items">
+            Abbrechen
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Floating Bulk Action Bar (visible when items are selected via left radio buttons) -->
+    <div id="bulk-action-bar" class="bulk-bar hidden" role="toolbar" aria-label="Aktionen für ausgewählte Einträge">
+      <div class="bulk-bar-top">
+        <span id="bulk-selection-count" class="bulk-count">0 ausgewählt</span>
+        <div class="bulk-top-links">
+          <button type="button" id="btn-bulk-select-all" class="bulk-link">Alle</button>
+          <button type="button" id="btn-bulk-clear-selection" class="bulk-link">Abwählen</button>
+        </div>
+      </div>
+      <div class="bulk-bar-actions">
+        <button type="button" id="btn-bulk-delete" class="btn btn-danger btn-sm">
+          Löschen
+        </button>
+        <button type="button" id="btn-bulk-move" class="btn btn-secondary btn-sm">
+          Verschieben
+        </button>
+        <button type="button" id="btn-bulk-copy" class="btn btn-primary btn-sm">
+          Kopieren
+        </button>
+      </div>
+    </div>
 
     <!-- Toast / Undo bar -->
     <div id="toast" class="toast hidden" role="status" aria-live="polite">

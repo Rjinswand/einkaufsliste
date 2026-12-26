@@ -175,3 +175,78 @@ export function mergeListDocuments(localRaw, remoteRaw, now = Date.now()) {
 export function getActiveItems(doc) {
   return (doc?.items || []).filter((item) => item.deletedAt === null && item.name.length > 0);
 }
+
+function resolveTransferCategory(categoryId, targetCategories) {
+  const safe = String(categoryId ?? 'other').trim() || 'other';
+  if (!Array.isArray(targetCategories) || targetCategories.length === 0) {
+    return safe;
+  }
+  return targetCategories.some((c) => c.id === safe) ? safe : 'other';
+}
+
+export function applyCopyItems(sourceRaw, targetRaw, itemIds, now = Date.now(), targetCategories = null) {
+  const source = normalizeListDoc(sourceRaw);
+  const target = normalizeListDoc(targetRaw);
+  const idSet = new Set(Array.isArray(itemIds) ? itemIds : []);
+  const copiedItems = [];
+
+  for (const item of source.items) {
+    if (!idSet.has(item.id) || item.deletedAt !== null) continue;
+    const clone = {
+      id: createItemId(),
+      name: item.name,
+      qty: item.qty,
+      category: resolveTransferCategory(item.category, targetCategories),
+      note: item.note,
+      checked: false,
+      createdAt: now + copiedItems.length,
+      updatedAt: now,
+      deletedAt: null,
+    };
+    target.items.push(clone);
+    copiedItems.push(clone);
+  }
+
+  return {
+    nextTargetDoc: target,
+    createdTargetIds: copiedItems.map((i) => i.id),
+    count: copiedItems.length,
+  };
+}
+
+export function applyMoveItems(sourceRaw, targetRaw, itemIds, now = Date.now(), targetCategories = null) {
+  const source = normalizeListDoc(sourceRaw);
+  const target = normalizeListDoc(targetRaw);
+  const idSet = new Set(Array.isArray(itemIds) ? itemIds : []);
+  const movedSourceIds = [];
+  const createdTargetIds = [];
+
+  for (const item of source.items) {
+    if (!idSet.has(item.id) || item.deletedAt !== null) continue;
+    item.deletedAt = now;
+    item.updatedAt = now;
+    movedSourceIds.push(item.id);
+
+    const clone = {
+      id: createItemId(),
+      name: item.name,
+      qty: item.qty,
+      category: resolveTransferCategory(item.category, targetCategories),
+      note: item.note,
+      checked: item.checked,
+      createdAt: now + createdTargetIds.length,
+      updatedAt: now,
+      deletedAt: null,
+    };
+    target.items.push(clone);
+    createdTargetIds.push(clone.id);
+  }
+
+  return {
+    nextSourceDoc: source,
+    nextTargetDoc: target,
+    movedSourceIds,
+    createdTargetIds,
+    count: createdTargetIds.length,
+  };
+}

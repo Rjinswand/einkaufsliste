@@ -2,11 +2,13 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   base64UrlToBytes,
+  buildBundleShareUrl,
   buildShareUrl,
   decryptListPayload,
   deriveSecrets,
   encryptListPayload,
   generateListCredentials,
+  parseShareBundleInput,
   parseShareInput,
 } from '../public/js/crypto.js';
 
@@ -92,5 +94,36 @@ describe('crypto module', () => {
     assert.deepEqual(parseShareInput(`${listId}:${masterKey}`), { listId, masterKey });
     assert.equal(parseShareInput('https://shop.example.org/#invalid'), null);
     assert.equal(parseShareInput(''), null);
+  });
+
+  it('builds and parses multi-list #bundle= links and pasted multi-line links', () => {
+    const c1 = generateListCredentials();
+    const c2 = generateListCredentials();
+    const c3 = generateListCredentials();
+
+    // Single item falls back to normal single-list share URL
+    assert.equal(
+      buildBundleShareUrl('https://shop.example.org/einkaufsliste/', [c1]),
+      `https://shop.example.org/einkaufsliste/#${c1.listId}.${c1.masterKey}`
+    );
+
+    // Multiple items (with duplicate filtered out) produce #bundle=...
+    const bundleUrl = buildBundleShareUrl('https://shop.example.org/einkaufsliste/', [c1, c2, c1, c3]);
+    assert.ok(bundleUrl.startsWith('https://shop.example.org/einkaufsliste/#bundle='));
+    assert.deepEqual(parseShareBundleInput(bundleUrl), [c1, c2, c3]);
+    assert.equal(parseShareInput(bundleUrl), null);
+
+    // Multi-line pasted messenger text with embedded links
+    const pasted = [
+      `Supermarkt\nhttps://shop.example.org/einkaufsliste/#${c1.listId}.${c1.masterKey}`,
+      `Drogerie: https://shop.example.org/einkaufsliste/#${c2.listId}.${c2.masterKey}`,
+      'ignoriere mich',
+      `Duplikat https://shop.example.org/einkaufsliste/#${c1.listId}.${c1.masterKey}`,
+    ].join('\n');
+    assert.deepEqual(parseShareBundleInput(pasted), [c1, c2]);
+
+    // Invalid bundle entries return empty array
+    assert.deepEqual(parseShareBundleInput('https://shop.example.org/#bundle=ungueltig'), []);
+    assert.throws(() => buildBundleShareUrl('https://shop.example.org/', []));
   });
 });

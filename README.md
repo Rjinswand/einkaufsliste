@@ -13,13 +13,16 @@ Keine externen Laufzeit-Abhängigkeiten: basiert komplett auf Node.js 24 (`node:
 - **Optionaler Eingabe-Helfer & Bereiche pro Liste:**
   - Beim Anlegen/Bearbeiten einer Liste lässt sich wählen, ob führende Mengen automatisch erkannt werden (*Einkaufen*: `2 L Milch`) oder der Text unverändert als Aufgabe übernommen wird (*To-do*: `3 E-Mails beantworten`).
   - Innerhalb einer einzelnen Liste können Einträge zusätzlich über **Bereiche** gruppiert und gefiltert werden.
+- **Mehrfachauswahl & Aktionen pro Eintrag:**
+  - Links in jeder Zeile befindet sich ein runder Auswahl-Button (Mehrfachauswahl ohne direktes `×`-Löschen), rechts die Checkbox für **Erledigt**.
+  - Sobald mindestens ein Eintrag ausgewählt ist, erscheint unten eine Aktionsleiste zum **Löschen**, **Verschieben** oder **Kopieren** in eine andere Liste (jeweils mit **Rückgängig**-Funktion und direkter E2EE-Synchronisation beider Listen).
 - **Smart-Parsing:**
   - Einkaufen: `2 L Milch`, `Drogerie: 2x Shampoo`, `Aldi: 500g Haferflocken`
   - To-do: `Montag: Arzt anrufen`, `Di 3 E-Mails beantworten` (führende Zahlen bleiben bei To-dos erhalten).
 
 - **Web, Android & iOS:** Responsives Mobile-first-Design inkl. Light/Dark Mode, iOS Safe-Area-Unterstützung, `manifest.webmanifest`, PNG-Icons (`192×192`, `512×512`, `apple-touch-icon` `180×180`) und Offline-Service-Worker.
 - **Ohne Konto:** Beim Anlegen einer Liste werden zufällige `listId` (128 Bit) und `masterKey` (256 Bit) direkt im Browser erzeugt.
-- **Teilen per Link mit Schlüssel:** Format `https://<host>/#<listId>.<masterKey>`. Das `#`-Fragment wird von Browsern **nie** an den Server gesendet.
+- **Teilen per Link mit Schlüssel:** Format `https://<host>/#<listId>.<masterKey>` – oder **mehrere Listen auf einmal** als Sammel-Link (`https://<host>/#bundle=<id1>.<key1>,<id2>.<key2>,...`) bzw. als Einzel-Links im Text (über *„Meine Listen → Mehrere teilen“*, inkl. Schnellauswahl pro Kategorie). Das `#`-Fragment wird von Browsern **nie** an den Server gesendet.
 - **Zero-Knowledge-Server:**
   - **AES-256-GCM** mit zufälligem 12-Byte-IV pro Schreibvorgang und `listId` als **AAD** (Additional Authenticated Data).
   - **HKDF-SHA256** trennt `encKey` (nur lokal), `authToken` (Bearer-Auth) und `fingerprint` (Prüfcode).

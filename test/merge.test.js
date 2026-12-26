@@ -1,6 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createEmptyListDoc, getActiveItems, mergeListDocuments, normalizeListDoc } from '../public/js/merge.js';
+import {
+  applyCopyItems,
+  applyMoveItems,
+  createEmptyListDoc,
+  getActiveItems,
+  mergeListDocuments,
+  normalizeListDoc,
+} from '../public/js/merge.js';
 
 describe('merge module (schema 2: kind + customCategories + items)', () => {
   it('initializes shopping lists with Supermarkt/Discounter/Drogerie and todo lists with Mo/Di/Mi', () => {
@@ -157,5 +164,57 @@ describe('merge module (schema 2: kind + customCategories + items)', () => {
     assert.equal(merged.customCategories[0].id, 'fresh-cat');
     assert.equal(merged.customCategories[0].deletedAt, freshDeleted);
     assert.equal(getActiveItems(merged).length, 0);
+  });
+
+  it('copies selected items with fresh IDs, resets checked, and maps unknown categories to other', () => {
+    const source = {
+      ...createEmptyListDoc('Quelle', '🛒', 1000, 'shopping'),
+      items: [
+        { id: 's1', name: 'Milch', qty: '2 L', category: 'supermarkt', note: 'Bio', checked: true, createdAt: 1, updatedAt: 1, deletedAt: null },
+        { id: 's2', name: 'Shampoo', qty: '1', category: 'drogerie', note: '', checked: false, createdAt: 2, updatedAt: 2, deletedAt: null },
+        { id: 's3', name: 'Gelöscht', qty: '', category: 'supermarkt', note: '', checked: false, createdAt: 3, updatedAt: 3, deletedAt: 50 },
+      ],
+    };
+    const target = createEmptyListDoc('Ziel', '✅', 1000, 'todo');
+    const targetCats = [{ id: 'montag', label: 'Montag', emoji: '📅' }, { id: 'other', label: 'Sonstiges', emoji: '📌' }];
+
+    const res = applyCopyItems(source, target, ['s1', 's2', 's3'], 2000, targetCats);
+    assert.equal(res.count, 2);
+    assert.equal(res.createdTargetIds.length, 2);
+    assert.equal(getActiveItems(source).length, 2); // source untouched
+
+    const copied = getActiveItems(res.nextTargetDoc);
+    assert.equal(copied.length, 2);
+    assert.notEqual(copied[0].id, 's1');
+    assert.equal(copied[0].name, 'Milch');
+    assert.equal(copied[0].checked, false);
+    assert.equal(copied[0].category, 'other');
+    assert.equal(copied[0].note, 'Bio');
+  });
+
+  it('moves selected items by tombstoning source and preserving checked state and valid category', () => {
+    const source = {
+      ...createEmptyListDoc('Supermarkt', '🛒', 1000, 'shopping'),
+      items: [
+        { id: 'm1', name: 'Äpfel', qty: '1 kg', category: 'supermarkt', note: 'rot', checked: true, createdAt: 1, updatedAt: 1, deletedAt: null },
+        { id: 'm2', name: 'Käse', qty: '', category: 'supermarkt', note: '', checked: false, createdAt: 2, updatedAt: 2, deletedAt: null },
+      ],
+    };
+    const target = createEmptyListDoc('Discounter', '🛒', 1000, 'shopping');
+    const targetCats = [{ id: 'supermarkt', label: 'Supermarkt', emoji: '🏪' }, { id: 'discounter', label: 'Discounter', emoji: '🛒' }];
+
+    const res = applyMoveItems(source, target, ['m1'], 3000, targetCats);
+    assert.equal(res.count, 1);
+    assert.deepEqual(res.movedSourceIds, ['m1']);
+    assert.equal(getActiveItems(res.nextSourceDoc).length, 1);
+    assert.equal(getActiveItems(res.nextSourceDoc)[0].id, 'm2');
+    assert.equal(res.nextSourceDoc.items.find((i) => i.id === 'm1').deletedAt, 3000);
+
+    const moved = getActiveItems(res.nextTargetDoc);
+    assert.equal(moved.length, 1);
+    assert.notEqual(moved[0].id, 'm1');
+    assert.equal(moved[0].name, 'Äpfel');
+    assert.equal(moved[0].checked, true);
+    assert.equal(moved[0].category, 'supermarkt');
   });
 });
