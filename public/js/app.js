@@ -8,6 +8,7 @@ import {
   isWebCryptoAvailable,
   parseShareBundleInput,
 } from './crypto.js';
+import { renderQrSvgElement } from './qrcode.js';
 import {
   CATEGORY_PRESETS,
   createCategoryId,
@@ -151,6 +152,9 @@ const el = {
   shareUrlInput: document.getElementById('share-url-input'),
   btnCopyLink: document.getElementById('btn-copy-link'),
   btnNativeShare: document.getElementById('btn-native-share'),
+  shareQrWrap: document.getElementById('share-qr-wrap'),
+  shareQr: document.getElementById('share-qr'),
+  shareQrHint: document.getElementById('share-qr-hint'),
   btnOpenShareMultiFromShare: document.getElementById('btn-open-share-multi-from-share'),
   shareKindLabel: document.getElementById('share-kind-label'),
   shareFingerprint: document.getElementById('share-fingerprint'),
@@ -166,6 +170,9 @@ const el = {
   btnCopyBundleLink: document.getElementById('btn-copy-bundle-link'),
   btnNativeShareBundle: document.getElementById('btn-native-share-bundle'),
   btnCopyIndividualLinks: document.getElementById('btn-copy-individual-links'),
+  multiShareQrWrap: document.getElementById('multi-share-qr-wrap'),
+  multiShareQr: document.getElementById('multi-share-qr'),
+  multiShareQrHint: document.getElementById('multi-share-qr-hint'),
   modalEditItem: document.getElementById('modal-edit-item'),
   editItemModalTitle: document.getElementById('edit-item-modal-title'),
   editItemNameLabel: document.getElementById('edit-item-name-label'),
@@ -2299,6 +2306,7 @@ function updateMultiShareOutput() {
   if (!hasSelection) {
     el.multiShareUrlInput.value = '';
     el.btnCopyBundleLink.textContent = 'Sammel-Link kopieren';
+    el.multiShareQrWrap.classList.add('hidden');
     return;
   }
 
@@ -2306,6 +2314,21 @@ function updateMultiShareOutput() {
   el.multiShareUrlInput.value = url;
   el.btnCopyBundleLink.textContent =
     selected.length === 1 ? 'Link kopieren' : `Sammel-Link kopieren (${selected.length})`;
+
+  try {
+    const qr = renderQrSvgElement(el.multiShareQr, url);
+    el.multiShareQr.classList.remove('hidden');
+    el.multiShareQrWrap.classList.remove('hidden');
+    el.multiShareQrHint.textContent =
+      selected.length === 1
+        ? `QR-Code lokal erzeugt (V${qr.version}, EC ${qr.ecLevel})`
+        : `Sammel-QR-Code für ${selected.length} Listen (V${qr.version}, EC ${qr.ecLevel}) – lokal erzeugt`;
+  } catch (err) {
+    el.multiShareQr.classList.add('hidden');
+    el.multiShareQrWrap.classList.remove('hidden');
+    el.multiShareQrHint.textContent =
+      err?.message || 'Zu viele Listen für einen einzelnen QR-Code.';
+  }
 }
 
 function renderMultiShareModal() {
@@ -2514,6 +2537,17 @@ async function openShareModal() {
   el.shareKindLabel.textContent = getListKindMeta(entry.doc?.kind).label;
   el.shareVersion.textContent = entry.version > 0 ? `v${entry.version}` : 'Noch lokal';
   el.btnNativeShare.classList.toggle('hidden', typeof navigator.share !== 'function');
+
+  try {
+    const qr = renderQrSvgElement(el.shareQr, shareUrl);
+    el.shareQr.classList.remove('hidden');
+    el.shareQrWrap.classList.remove('hidden');
+    el.shareQrHint.textContent = `QR-Code lokal erzeugt (V${qr.version}, EC ${qr.ecLevel}) – kein externer Dienst`;
+  } catch (err) {
+    el.shareQr.classList.add('hidden');
+    el.shareQrWrap.classList.remove('hidden');
+    el.shareQrHint.textContent = err?.message || 'QR-Code konnte nicht erzeugt werden.';
+  }
 
   try {
     const secrets = await getSecrets(entry.masterKey);

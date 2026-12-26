@@ -1681,6 +1681,36 @@ body.has-selection .toast {
   margin-bottom: 1rem;
 }
 
+.qr-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0.85rem 0 1rem;
+  padding: 0.85rem;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+}
+
+.qr-svg {
+  display: block;
+  width: min(210px, 60vw);
+  height: auto;
+  aspect-ratio: 1 / 1;
+}
+
+.qr-svg-bundle {
+  width: min(240px, 66vw);
+}
+
+.qr-caption {
+  margin: 0;
+  font-size: 0.74rem;
+  color: #4b5563;
+  text-align: center;
+}
+
 .share-buttons .btn {
   flex: 1;
 }

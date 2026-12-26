@@ -23,7 +23,7 @@ Keine externen Laufzeit-Abhängigkeiten: basiert komplett auf Node.js 24 (`node:
 
 - **Web, Android & iOS:** Responsives Mobile-first-Design inkl. Light/Dark Mode, iOS Safe-Area-Unterstützung, `manifest.webmanifest`, PNG-Icons (`192×192`, `512×512`, `apple-touch-icon` `180×180`) und Offline-Service-Worker.
 - **Ohne Konto:** Beim Anlegen einer Liste werden zufällige `listId` (128 Bit) und `masterKey` (256 Bit) direkt im Browser erzeugt.
-- **Teilen per Link mit Schlüssel:** Format `https://<host>/#<listId>.<masterKey>` – oder **mehrere Listen auf einmal** als Sammel-Link (`https://<host>/#bundle=<id1>.<key1>,<id2>.<key2>,...`) bzw. als Einzel-Links im Text (über *„Meine Listen → Mehrere teilen“*, inkl. Schnellauswahl pro Kategorie). Das `#`-Fragment wird von Browsern **nie** an den Server gesendet.
+- **Teilen per Link mit Schlüssel & Offline-QR-Code:** Format `https://<host>/#<listId>.<masterKey>` – oder **mehrere Listen auf einmal** als Sammel-Link (`https://<host>/#bundle=<id1>.<key1>,<id2>.<key2>,...`) bzw. als Einzel-Links im Text (über *„Meine Listen → Mehrere teilen“*, inkl. Schnellauswahl pro Kategorie). Sowohl für Einzel- als auch für Sammel-Links wird **direkt im Browser** ein **QR-Code** (SVG, ohne externen Dienst) erzeugt. Das `#`-Fragment wird von Browsern **nie** an den Server gesendet.
 - **Zero-Knowledge-Server:**
   - **AES-256-GCM** mit zufälligem 12-Byte-IV pro Schreibvorgang und `listId` als **AAD** (Additional Authenticated Data).
   - **HKDF-SHA256** trennt `encKey` (nur lokal), `authToken` (Bearer-Auth) und `fingerprint` (Prüfcode).
