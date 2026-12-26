@@ -21,12 +21,14 @@ import {
   applyCopyItems,
   applyMoveItems,
   applyReorderItems,
+  applySetPriority,
   compareItems,
   createEmptyListDoc,
   createItemId,
   getActiveItems,
   mergeListDocuments,
   normalizeListDoc,
+  normalizePriority,
 } from './merge.js';
 import {
   assignListCategory,
@@ -172,6 +174,7 @@ const el = {
   editItemName: document.getElementById('edit-item-name'),
   editItemQty: document.getElementById('edit-item-qty'),
   editItemCategory: document.getElementById('edit-item-category'),
+  editItemPriority: document.getElementById('edit-item-priority'),
   editItemNote: document.getElementById('edit-item-note'),
   btnDeleteItem: document.getElementById('btn-delete-item'),
   modalTransferItems: document.getElementById('modal-transfer-items'),
@@ -760,13 +763,21 @@ function moveItemByOffset(itemId, direction, listEl) {
   refocused?.focus();
 }
 
+const PRIORITY_LABELS = {
+  high: 'Hoch',
+  medium: 'Mittel',
+  low: 'Niedrig',
+};
+
 function createItemRow(item, { allowReorder = false, showDragPlaceholder = false } = {}) {
   const isSelected = state.selectedItemIds.has(item.id);
+  const priority = normalizePriority(item.priority);
   const li = document.createElement('li');
   li.dataset.itemId = item.id;
   const classes = ['item-row'];
   if (item.checked) classes.push('checked');
   if (isSelected) classes.push('selected');
+  if (priority) classes.push(`prio-${priority}`);
   li.className = classes.join(' ');
 
   // Left: round radio-style multi-select toggle
@@ -805,6 +816,14 @@ function createItemRow(item, { allowReorder = false, showDragPlaceholder = false
   nameSpan.className = 'item-name';
   nameSpan.textContent = item.name;
   mainLine.appendChild(nameSpan);
+
+  if (priority && PRIORITY_LABELS[priority]) {
+    const prioBadge = document.createElement('span');
+    prioBadge.className = `item-prio-badge prio-${priority}`;
+    prioBadge.textContent = PRIORITY_LABELS[priority];
+    mainLine.appendChild(prioBadge);
+  }
+
   bodyBtn.appendChild(mainLine);
 
   if (item.note) {
@@ -932,6 +951,47 @@ function toggleSelectAllVisibleItems() {
     }
   }
   renderActiveList();
+}
+
+function setPriorityForSelectedItems(rawPriority) {
+  const ids = Array.from(state.selectedItemIds);
+  if (ids.length === 0) return;
+  const priority = normalizePriority(rawPriority);
+
+  let previousSnapshot = [];
+  mutateActiveDoc((doc, now) => {
+    const res = applySetPriority(doc, ids, priority, now);
+    if (res.changed) {
+      doc.items = res.doc.items;
+      previousSnapshot = res.previous;
+    }
+  });
+
+  state.selectedItemIds.clear();
+  renderBulkActionBar();
+
+  if (previousSnapshot.length === 0) return;
+
+  const label = priority ? `Priorität „${PRIORITY_LABELS[priority]}“` : 'Priorität entfernt';
+  const countText =
+    previousSnapshot.length === 1
+      ? `1 Eintrag: ${label}`
+      : `${previousSnapshot.length} Einträge: ${label}`;
+
+  showToast(countText, {
+    actionLabel: 'Rückgängig',
+    onAction: () => {
+      const prevMap = new Map(previousSnapshot.map((p) => [p.id, p.priority]));
+      mutateActiveDoc((doc, now) => {
+        for (const item of doc.items) {
+          if (prevMap.has(item.id)) {
+            item.priority = prevMap.get(item.id);
+            item.updatedAt = now;
+          }
+        }
+      });
+    },
+  });
 }
 
 function deleteSelectedItemsWithUndo() {
@@ -1385,6 +1445,7 @@ function addItemFromInput(event) {
       category,
       note: '',
       checked: false,
+      priority: null,
       sortOrder: now,
       createdAt: now,
       updatedAt: now,
@@ -1488,6 +1549,7 @@ function openEditItemModal(itemId) {
   el.editItemName.value = item.name;
   el.editItemQty.value = item.qty || '';
   el.editItemCategory.value = getCategoryMeta(item.category, categories).id;
+  el.editItemPriority.value = normalizePriority(item.priority) || '';
   el.editItemNote.value = item.note || '';
   el.modalEditItem.showModal();
 }
@@ -1504,6 +1566,7 @@ function saveEditedItem(event) {
     item.name = name.slice(0, 140);
     item.qty = el.editItemQty.value.trim().slice(0, 40);
     item.category = el.editItemCategory.value || 'other';
+    item.priority = normalizePriority(el.editItemPriority.value);
     item.note = el.editItemNote.value.trim().slice(0, 240);
     item.updatedAt = now;
   });
@@ -2749,6 +2812,11 @@ function wireEvents() {
   el.btnBulkDelete.addEventListener('click', deleteSelectedItemsWithUndo);
   el.btnBulkMove.addEventListener('click', () => openTransferModal('move'));
   el.btnBulkCopy.addEventListener('click', () => openTransferModal('copy'));
+  for (const prioBtn of document.querySelectorAll('.prio-btn[data-priority]')) {
+    prioBtn.addEventListener('click', () => {
+      setPriorityForSelectedItems(prioBtn.getAttribute('data-priority') || null);
+    });
+  }
   el.btnTransferCreateList.addEventListener('click', () => {
     el.modalTransferItems.close();
     openListMetaModal('create');

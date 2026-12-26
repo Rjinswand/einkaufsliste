@@ -652,10 +652,21 @@
             <select id="edit-item-category"></select>
           </label>
         </div>
-        <label class="field">
-          <span>Notiz</span>
-          <input type="text" id="edit-item-note" maxlength="240" placeholder="Optional" />
-        </label>
+        <div class="field-row">
+          <label class="field">
+            <span>Priorität</span>
+            <select id="edit-item-priority">
+              <option value="">Keine</option>
+              <option value="high">🔴 Hoch</option>
+              <option value="medium">🟠 Mittel</option>
+              <option value="low">🔵 Niedrig</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Notiz</span>
+            <input type="text" id="edit-item-note" maxlength="240" placeholder="Optional" />
+          </label>
+        </div>
         <div class="modal-actions modal-actions-split">
           <button type="button" id="btn-delete-item" class="btn btn-danger">Löschen</button>
           <div class="modal-actions-right">
@@ -716,6 +727,21 @@
           <button type="button" id="btn-bulk-select-all" class="bulk-link">Alle</button>
           <button type="button" id="btn-bulk-clear-selection" class="bulk-link">Abwählen</button>
         </div>
+      </div>
+      <div class="bulk-bar-priority" role="group" aria-label="Priorität festlegen">
+        <span class="bulk-prio-label">Priorität:</span>
+        <button type="button" class="prio-btn prio-high" data-priority="high">
+          <span class="prio-dot" aria-hidden="true"></span>Hoch
+        </button>
+        <button type="button" class="prio-btn prio-medium" data-priority="medium">
+          <span class="prio-dot" aria-hidden="true"></span>Mittel
+        </button>
+        <button type="button" class="prio-btn prio-low" data-priority="low">
+          <span class="prio-dot" aria-hidden="true"></span>Niedrig
+        </button>
+        <button type="button" class="prio-btn prio-none" data-priority="">
+          Keine
+        </button>
       </div>
       <div class="bulk-bar-actions">
         <button type="button" id="btn-bulk-delete" class="btn btn-danger btn-sm">

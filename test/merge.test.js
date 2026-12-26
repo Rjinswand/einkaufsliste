@@ -4,11 +4,13 @@ import {
   applyCopyItems,
   applyMoveItems,
   applyReorderItems,
+  applySetPriority,
   compareItems,
   createEmptyListDoc,
   getActiveItems,
   mergeListDocuments,
   normalizeListDoc,
+  normalizePriority,
 } from '../public/js/merge.js';
 
 describe('merge module (schema 2: kind + customCategories + items)', () => {
@@ -280,5 +282,42 @@ describe('merge module (schema 2: kind + customCategories + items)', () => {
       mergedGroup.map((i) => i.id),
       ['c', 'a', 'b', 'd']
     );
+  });
+
+  it('sets, clears, normalizes, and preserves item priorities on copy/move', () => {
+    assert.equal(normalizePriority('high'), 'high');
+    assert.equal(normalizePriority('medium'), 'medium');
+    assert.equal(normalizePriority('low'), 'low');
+    assert.equal(normalizePriority('urgent'), null);
+    assert.equal(normalizePriority(''), null);
+
+    const doc = {
+      ...createEmptyListDoc('To-do', '✅', 1000, 'todo'),
+      items: [
+        { id: 'p1', name: 'Arzt', qty: '', category: 'montag', note: '', checked: false, priority: 'low', createdAt: 10, updatedAt: 10, deletedAt: null },
+        { id: 'p2', name: 'Steuer', qty: '', category: 'montag', note: '', checked: false, priority: 'high', createdAt: 20, updatedAt: 20, deletedAt: null },
+        { id: 'p3', name: 'Gelöscht', qty: '', category: 'montag', note: '', checked: false, priority: null, createdAt: 30, updatedAt: 30, deletedAt: 40 },
+      ],
+    };
+
+    const res = applySetPriority(doc, ['p1', 'p2', 'p3'], 'high', 5000);
+    assert.equal(res.changed, true);
+    assert.deepEqual(res.previous, [{ id: 'p1', priority: 'low' }]);
+    assert.equal(res.doc.items.find((i) => i.id === 'p1').priority, 'high');
+    assert.equal(res.doc.items.find((i) => i.id === 'p2').updatedAt, 20); // unchanged
+    assert.equal(res.doc.items.find((i) => i.id === 'p3').priority, null); // deleted ignored
+
+    // Clear priority
+    const cleared = applySetPriority(res.doc, ['p1'], null, 6000);
+    assert.equal(cleared.changed, true);
+    assert.equal(cleared.doc.items.find((i) => i.id === 'p1').priority, null);
+
+    // Copy & move preserve priority
+    const target = createEmptyListDoc('Ziel', '🛒', 1000, 'shopping');
+    const copied = applyCopyItems(res.doc, target, ['p2'], 7000);
+    assert.equal(copied.nextTargetDoc.items[0].priority, 'high');
+
+    const moved = applyMoveItems(res.doc, target, ['p1'], 8000);
+    assert.equal(moved.nextTargetDoc.items[0].priority, 'high');
   });
 });

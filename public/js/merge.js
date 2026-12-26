@@ -53,6 +53,12 @@ export function normalizeCategory(raw, fallbackOrder = 0) {
   };
 }
 
+export const PRIORITY_VALUES = ['high', 'medium', 'low'];
+
+export function normalizePriority(value) {
+  return PRIORITY_VALUES.includes(value) ? value : null;
+}
+
 export function normalizeItem(raw) {
   if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id) {
     return null;
@@ -61,6 +67,7 @@ export function normalizeItem(raw) {
   const updatedAt = Number.isFinite(raw.updatedAt) ? raw.updatedAt : createdAt;
   const deletedAt = Number.isFinite(raw.deletedAt) ? raw.deletedAt : null;
   const sortOrder = Number.isFinite(raw.sortOrder) ? raw.sortOrder : createdAt;
+  const priority = normalizePriority(raw.priority);
 
   return {
     id: raw.id,
@@ -69,6 +76,7 @@ export function normalizeItem(raw) {
     category: String(raw.category ?? 'other').trim().slice(0, 48) || 'other',
     note: String(raw.note ?? '').trim().slice(0, 240),
     checked: Boolean(raw.checked),
+    priority,
     sortOrder,
     createdAt,
     updatedAt,
@@ -230,6 +238,23 @@ export function applyReorderItems(docRaw, orderedIds, now = Date.now()) {
   return { doc, changed };
 }
 
+export function applySetPriority(docRaw, itemIds, priority, now = Date.now()) {
+  const doc = normalizeListDoc(docRaw);
+  const idSet = new Set(Array.isArray(itemIds) ? itemIds : []);
+  const nextPriority = normalizePriority(priority);
+  const previous = [];
+
+  for (const item of doc.items) {
+    if (!idSet.has(item.id) || item.deletedAt !== null) continue;
+    if (item.priority === nextPriority) continue;
+    previous.push({ id: item.id, priority: item.priority });
+    item.priority = nextPriority;
+    item.updatedAt = now;
+  }
+
+  return { doc, previous, changed: previous.length > 0 };
+}
+
 export function applyCopyItems(sourceRaw, targetRaw, itemIds, now = Date.now(), targetCategories = null) {
   const source = normalizeListDoc(sourceRaw);
   const target = normalizeListDoc(targetRaw);
@@ -245,6 +270,7 @@ export function applyCopyItems(sourceRaw, targetRaw, itemIds, now = Date.now(), 
       category: resolveTransferCategory(item.category, targetCategories),
       note: item.note,
       checked: false,
+      priority: normalizePriority(item.priority),
       sortOrder: now + copiedItems.length,
       createdAt: now + copiedItems.length,
       updatedAt: now,
@@ -281,6 +307,7 @@ export function applyMoveItems(sourceRaw, targetRaw, itemIds, now = Date.now(), 
       category: resolveTransferCategory(item.category, targetCategories),
       note: item.note,
       checked: item.checked,
+      priority: normalizePriority(item.priority),
       sortOrder: now + createdTargetIds.length,
       createdAt: now + createdTargetIds.length,
       updatedAt: now,

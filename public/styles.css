@@ -18,6 +18,15 @@
   --warn-text: #78350f;
   --ok: #15803d;
   --offline: #b45309;
+  --prio-high: #dc2626;
+  --prio-high-bg: #fef2f2;
+  --prio-high-badge: #fee2e2;
+  --prio-medium: #d97706;
+  --prio-medium-bg: #fffbeb;
+  --prio-medium-badge: #fef3c7;
+  --prio-low: #2563eb;
+  --prio-low-bg: #eff6ff;
+  --prio-low-badge: #dbeafe;
   --shadow: 0 10px 30px rgba(15, 45, 40, 0.08);
   --shadow-sm: 0 2px 8px rgba(15, 45, 40, 0.05);
   --radius: 16px;
@@ -48,6 +57,15 @@
     --warn-text: #fde68a;
     --ok: #4ade80;
     --offline: #fbbf24;
+    --prio-high: #f87171;
+    --prio-high-bg: rgba(248, 113, 113, 0.11);
+    --prio-high-badge: rgba(248, 113, 113, 0.22);
+    --prio-medium: #fbbf24;
+    --prio-medium-bg: rgba(251, 191, 36, 0.11);
+    --prio-medium-badge: rgba(251, 191, 36, 0.22);
+    --prio-low: #60a5fa;
+    --prio-low-bg: rgba(96, 165, 250, 0.11);
+    --prio-low-badge: rgba(96, 165, 250, 0.22);
     --shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
     --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.25);
   }
@@ -72,6 +90,15 @@
   --warn-text: #fde68a;
   --ok: #4ade80;
   --offline: #fbbf24;
+  --prio-high: #f87171;
+  --prio-high-bg: rgba(248, 113, 113, 0.11);
+  --prio-high-badge: rgba(248, 113, 113, 0.22);
+  --prio-medium: #fbbf24;
+  --prio-medium-bg: rgba(251, 191, 36, 0.11);
+  --prio-medium-badge: rgba(251, 191, 36, 0.22);
+  --prio-low: #60a5fa;
+  --prio-low-bg: rgba(96, 165, 250, 0.11);
+  --prio-low-badge: rgba(96, 165, 250, 0.22);
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
   --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.25);
 }
@@ -800,13 +827,139 @@ code {
   opacity: 0.65;
 }
 
+/* Item priority visual accents */
+.item-row.prio-high {
+  background: var(--prio-high-bg);
+  box-shadow: inset 4px 0 0 var(--prio-high);
+}
+
+.item-row.prio-medium {
+  background: var(--prio-medium-bg);
+  box-shadow: inset 4px 0 0 var(--prio-medium);
+}
+
+.item-row.prio-low {
+  background: var(--prio-low-bg);
+  box-shadow: inset 4px 0 0 var(--prio-low);
+}
+
+.item-row.selected.prio-high,
+.item-row.selected.prio-medium,
+.item-row.selected.prio-low {
+  background: var(--primary-soft);
+}
+
+.item-row.checked.prio-high,
+.item-row.checked.prio-medium,
+.item-row.checked.prio-low {
+  opacity: 0.72;
+}
+
+.item-prio-badge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+  white-space: nowrap;
+  letter-spacing: 0.01em;
+}
+
+.item-prio-badge.prio-high {
+  color: var(--prio-high);
+  background: var(--prio-high-badge);
+}
+
+.item-prio-badge.prio-medium {
+  color: var(--prio-medium);
+  background: var(--prio-medium-badge);
+}
+
+.item-prio-badge.prio-low {
+  color: var(--prio-low);
+  background: var(--prio-low-badge);
+}
+
 /* Floating bulk action bar */
 body.has-selection .app-main {
-  padding-bottom: calc(9.2rem + var(--safe-bottom));
+  padding-bottom: calc(11.6rem + var(--safe-bottom));
 }
 
 body.has-selection .toast {
-  bottom: calc(7.4rem + var(--safe-bottom));
+  bottom: calc(9.8rem + var(--safe-bottom));
+}
+
+.bulk-bar-priority {
+  display: flex;
+  align-items: center;
+  gap: 0.32rem;
+  flex-wrap: wrap;
+}
+
+.bulk-prio-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-right: 0.15rem;
+}
+
+.prio-btn {
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 0.28rem 0.6rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.prio-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.prio-btn.prio-high {
+  color: var(--prio-high);
+  background: var(--prio-high-bg);
+  border-color: var(--prio-high);
+}
+
+.prio-btn.prio-high .prio-dot {
+  background: var(--prio-high);
+}
+
+.prio-btn.prio-medium {
+  color: var(--prio-medium);
+  background: var(--prio-medium-bg);
+  border-color: var(--prio-medium);
+}
+
+.prio-btn.prio-medium .prio-dot {
+  background: var(--prio-medium);
+}
+
+.prio-btn.prio-low {
+  color: var(--prio-low);
+  background: var(--prio-low-bg);
+  border-color: var(--prio-low);
+}
+
+.prio-btn.prio-low .prio-dot {
+  background: var(--prio-low);
+}
+
+.prio-btn.prio-none {
+  color: var(--text-muted);
+}
+
+.prio-btn:hover {
+  filter: brightness(0.96);
 }
 
 .bulk-bar {
