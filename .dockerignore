@@ -7,6 +7,7 @@ Dockerfile
 docker-compose.yml
 README.md
 README-docker.md
+README-docker-de.md
 docker
 test
 data
