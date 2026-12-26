@@ -32,7 +32,6 @@ import {
   normalizePriority,
 } from './merge.js';
 import {
-  assignListCategory,
   cloneDefaultListCategories,
   createListCategoryId,
   groupListsByCategory,
@@ -67,6 +66,7 @@ const state = {
   syncText: 'Bereit',
   editingItemId: null,
   listMetaMode: 'create', // 'create' | 'rename'
+  editingListId: null,
   selectedKind: 'shopping',
   selectedEmoji: '🛒',
   multiShareSelectedIds: new Set(),
@@ -529,45 +529,22 @@ function renderDrawer() {
         selectList(entry.listId);
       });
 
-      const assignSelect = document.createElement('select');
-      assignSelect.className = 'drawer-cat-assign';
-      assignSelect.title = 'Kategorie zuordnen';
-      assignSelect.setAttribute('aria-label', `Kategorie für ${entry.doc?.title || 'Liste'}`);
-
-      const noneOpt = document.createElement('option');
-      noneOpt.value = '';
-      noneOpt.textContent = '📁 Ohne';
-      assignSelect.appendChild(noneOpt);
-
-      for (const cat of state.listCategories) {
-        const opt = document.createElement('option');
-        opt.value = cat.id;
-        opt.textContent = `${cat.emoji} ${cat.label}`;
-        assignSelect.appendChild(opt);
-      }
-
-      assignSelect.value =
-        entry.listCategoryId && state.listCategories.some((c) => c.id === entry.listCategoryId)
-          ? entry.listCategoryId
-          : '';
-
-      assignSelect.addEventListener('change', (ev) => {
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'drawer-row-edit-btn';
+      editBtn.textContent = '⋯';
+      editBtn.title = 'Liste & Kategorie bearbeiten';
+      editBtn.setAttribute(
+        'aria-label',
+        `Liste ${entry.doc?.title || 'Liste'} und Kategorie bearbeiten`
+      );
+      editBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
-        const nextCatId = assignSelect.value || null;
-        const updated = assignListCategory(entry.listId, nextCatId);
-        if (updated) {
-          state.entries[entry.listId] = updated;
-          setSyncStatus(state.syncState, state.syncText);
-          renderDrawer();
-          const catMeta = getListCategoryMeta(nextCatId);
-          showToast(
-            catMeta ? `Zugeordnet zu ${catMeta.emoji} ${catMeta.label}` : 'Aus Kategorie gelöst',
-            { durationMs: 2000 }
-          );
-        }
+        closeDrawer();
+        openListMetaModal('rename', entry.listId);
       });
 
-      li.append(dragHandle, btn, assignSelect);
+      li.append(dragHandle, btn, editBtn);
       ul.appendChild(li);
     }
 
@@ -2706,18 +2683,21 @@ function guessKindFromCategoryId(catId) {
   return 'shopping';
 }
 
-function openListMetaModal(mode) {
+function openListMetaModal(mode, targetListId = null) {
   state.listMetaMode = mode;
   if (mode === 'rename') {
-    const entry = getActiveEntry();
+    const resolvedId = targetListId || state.activeListId;
+    const entry = resolvedId ? state.entries[resolvedId] : null;
     if (!entry) return;
+    state.editingListId = entry.listId;
     el.modalListMetaTitle.textContent = 'Liste bearbeiten';
     el.inputListTitle.value = entry.doc.title;
     renderKindButtons(entry.doc.kind);
     renderEmojiPicker(entry.doc.emoji || '📋');
     populateListCategorySelect(entry.listCategoryId || null);
-    el.btnMetaOpenCategories.classList.remove('hidden');
+    el.btnMetaOpenCategories.classList.toggle('hidden', entry.listId !== state.activeListId);
   } else {
+    state.editingListId = null;
     const defaultCatId = pickDefaultListCategoryId();
     const defaultKind = guessKindFromCategoryId(defaultCatId);
     el.modalListMetaTitle.textContent = 'Neue Liste';
@@ -2738,15 +2718,29 @@ async function handleListMetaSubmit(event) {
   const kind = normalizeListKind(state.selectedKind);
   const emoji = state.selectedEmoji || getListKindMeta(kind).emoji;
   const listCategoryId = el.selectListCategory.value || null;
+  const targetListId = state.editingListId || state.activeListId;
+  state.editingListId = null;
   el.modalListMeta.close();
 
   if (state.listMetaMode === 'rename') {
-    const active = getActiveEntry();
-    if (active) {
-      active.listCategoryId = listCategoryId;
-      persistEntry(active);
-    }
-    mutateActiveDoc((doc, now) => {
+    const target = targetListId ? state.entries[targetListId] : null;
+    if (!target) return;
+    target.listCategoryId = listCategoryId;
+    if (target.listId === state.activeListId) {
+      persistEntry(target);
+      mutateActiveDoc((doc, now) => {
+        doc.title = title.slice(0, 80);
+        doc.titleUpdatedAt = now;
+        doc.emoji = emoji;
+        doc.emojiUpdatedAt = now;
+        if (doc.kind !== kind) {
+          doc.kind = kind;
+          doc.kindUpdatedAt = now;
+        }
+      });
+    } else {
+      const now = Date.now();
+      const doc = normalizeListDoc(structuredClone(target.doc));
       doc.title = title.slice(0, 80);
       doc.titleUpdatedAt = now;
       doc.emoji = emoji;
@@ -2755,7 +2749,12 @@ async function handleListMetaSubmit(event) {
         doc.kind = kind;
         doc.kindUpdatedAt = now;
       }
-    });
+      target.doc = doc;
+      target.dirty = true;
+      persistEntry(target);
+      renderDrawer();
+      pushEntryToServer(target.listId);
+    }
   } else {
     await createNewList(title, emoji, kind, listCategoryId);
   }

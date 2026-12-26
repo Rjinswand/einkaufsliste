@@ -1237,16 +1237,35 @@ body.has-selection .toast {
   background: transparent;
 }
 
-.drawer-cat-assign {
-  border: 1px solid var(--border);
-  background: var(--surface);
+.drawer-row-edit-btn {
+  width: 30px;
+  height: 34px;
+  border: none;
+  background: transparent;
   color: var(--text-muted);
   border-radius: 8px;
-  padding: 0.22rem 0.28rem;
-  font-size: 0.72rem;
-  max-width: 96px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1;
   cursor: pointer;
   flex-shrink: 0;
+  opacity: 0.45;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.drawer-list-row:hover .drawer-row-edit-btn,
+.drawer-list-row.active .drawer-row-edit-btn,
+.drawer-row-edit-btn:focus-visible {
+  opacity: 0.85;
+}
+
+.drawer-row-edit-btn:hover {
+  opacity: 1;
+  color: var(--text);
+  background: var(--surface);
 }
 
 .select-with-action {
