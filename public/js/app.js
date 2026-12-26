@@ -20,6 +20,8 @@ import {
 import {
   applyCopyItems,
   applyMoveItems,
+  applyReorderItems,
+  compareItems,
   createEmptyListDoc,
   createItemId,
   getActiveItems,
@@ -583,9 +585,122 @@ function renderFilterBar(categories, openItems) {
   el.filterBar.appendChild(manageChip);
 }
 
-function createItemRow(item) {
+function startItemPointerDrag(event, li, handle) {
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  const listEl = li.closest('ul.item-list');
+  if (!listEl) return;
+
+  const initialRows = Array.from(listEl.children);
+  if (initialRows.length < 2) return;
+
+  const initialOrder = initialRows.map((row) => row.dataset.itemId);
+  event.preventDefault();
+  try {
+    handle.setPointerCapture?.(event.pointerId);
+  } catch {
+    // Ignore if pointer capture isn't supported
+  }
+
+  let anchorY = event.clientY;
+  listEl.classList.add('is-dragging');
+  li.classList.add('dragging');
+
+  const cleanup = (commit) => {
+    handle.removeEventListener('pointermove', onPointerMove);
+    handle.removeEventListener('pointerup', onPointerUp);
+    handle.removeEventListener('pointercancel', onPointerCancel);
+    try {
+      handle.releasePointerCapture?.(event.pointerId);
+    } catch {
+      // ignore
+    }
+    li.style.transform = '';
+    li.classList.remove('dragging');
+    listEl.classList.remove('is-dragging');
+
+    if (commit) {
+      const nextOrder = Array.from(listEl.children).map((row) => row.dataset.itemId);
+      const changed = nextOrder.some((id, idx) => id !== initialOrder[idx]);
+      if (changed) {
+        reorderActiveGroup(nextOrder);
+      }
+    } else {
+      // Revert visual order on cancel
+      const byId = new Map(Array.from(listEl.children).map((row) => [row.dataset.itemId, row]));
+      for (const id of initialOrder) {
+        const row = byId.get(id);
+        if (row) listEl.appendChild(row);
+      }
+    }
+  };
+
+  const onPointerMove = (moveEvent) => {
+    const dy = moveEvent.clientY - anchorY;
+    li.style.transform = `translate3d(0, ${dy}px, 0)`;
+
+    const draggedRect = li.getBoundingClientRect();
+    const draggedCenterY = draggedRect.top + draggedRect.height / 2;
+
+    const siblings = Array.from(listEl.children).filter((row) => row !== li);
+    for (const sibling of siblings) {
+      const rect = sibling.getBoundingClientRect();
+      const midY = rect.top + rect.height / 2;
+      const isAfterDragged = Boolean(li.compareDocumentPosition(sibling) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+      if (isAfterDragged && draggedCenterY > midY) {
+        const beforeTop = li.getBoundingClientRect().top;
+        listEl.insertBefore(sibling, li);
+        const afterTop = li.getBoundingClientRect().top;
+        anchorY += afterTop - beforeTop;
+        li.style.transform = `translate3d(0, ${moveEvent.clientY - anchorY}px, 0)`;
+        break;
+      }
+      if (!isAfterDragged && draggedCenterY < midY) {
+        const beforeTop = li.getBoundingClientRect().top;
+        listEl.insertBefore(li, sibling);
+        const afterTop = li.getBoundingClientRect().top;
+        anchorY += afterTop - beforeTop;
+        li.style.transform = `translate3d(0, ${moveEvent.clientY - anchorY}px, 0)`;
+        break;
+      }
+    }
+  };
+
+  const onPointerUp = () => cleanup(true);
+  const onPointerCancel = () => cleanup(false);
+
+  handle.addEventListener('pointermove', onPointerMove);
+  handle.addEventListener('pointerup', onPointerUp);
+  handle.addEventListener('pointercancel', onPointerCancel);
+}
+
+function reorderActiveGroup(orderedIds) {
+  mutateActiveDoc((doc, now) => {
+    const { doc: updated, changed } = applyReorderItems(doc, orderedIds, now);
+    if (changed) {
+      doc.items = updated.items;
+    }
+  });
+}
+
+function moveItemByOffset(itemId, direction, listEl) {
+  const rows = Array.from(listEl.children);
+  const order = rows.map((r) => r.dataset.itemId);
+  const idx = order.indexOf(itemId);
+  const swapIdx = idx + direction;
+  if (idx === -1 || swapIdx < 0 || swapIdx >= order.length) return;
+  [order[idx], order[swapIdx]] = [order[swapIdx], order[idx]];
+  reorderActiveGroup(order);
+  const refocused = document.querySelector(
+    `.item-row[data-item-id="${CSS.escape(itemId)}"] .drag-handle`
+  );
+  refocused?.focus();
+}
+
+function createItemRow(item, { allowReorder = false, showDragPlaceholder = false } = {}) {
   const isSelected = state.selectedItemIds.has(item.id);
   const li = document.createElement('li');
+  li.dataset.itemId = item.id;
   const classes = ['item-row'];
   if (item.checked) classes.push('checked');
   if (isSelected) classes.push('selected');
@@ -653,7 +768,35 @@ function createItemRow(item) {
   checkBtn.appendChild(box);
   checkBtn.addEventListener('click', () => toggleItemChecked(item.id));
 
-  li.append(selectBtn, bodyBtn, checkBtn);
+  if (allowReorder || showDragPlaceholder) {
+    const dragHandle = document.createElement('button');
+    dragHandle.type = 'button';
+    dragHandle.className = allowReorder ? 'drag-handle' : 'drag-handle is-placeholder';
+    dragHandle.textContent = '⋮⋮';
+    if (allowReorder) {
+      dragHandle.title = 'Ziehen zum Sortieren (oder Pfeiltasten ↑/↓)';
+      dragHandle.setAttribute('aria-label', `${item.name} verschieben`);
+      dragHandle.addEventListener('pointerdown', (ev) => startItemPointerDrag(ev, li, dragHandle));
+      dragHandle.addEventListener('keydown', (ev) => {
+        const listEl = li.closest('ul.item-list');
+        if (!listEl) return;
+        if (ev.key === 'ArrowUp') {
+          ev.preventDefault();
+          moveItemByOffset(item.id, -1, listEl);
+        } else if (ev.key === 'ArrowDown') {
+          ev.preventDefault();
+          moveItemByOffset(item.id, 1, listEl);
+        }
+      });
+    } else {
+      dragHandle.tabIndex = -1;
+      dragHandle.setAttribute('aria-hidden', 'true');
+    }
+    li.append(selectBtn, bodyBtn, dragHandle, checkBtn);
+  } else {
+    li.append(selectBtn, bodyBtn, checkBtn);
+  }
+
   return li;
 }
 
@@ -1085,7 +1228,7 @@ function renderActiveList() {
     const catItems = grouped.get(cat.id);
     if (!catItems || catItems.length === 0) continue;
 
-    catItems.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    catItems.sort(compareItems);
 
     const card = document.createElement('section');
     card.className = 'group-card';
@@ -1103,8 +1246,14 @@ function renderActiveList() {
 
     const ul = document.createElement('ul');
     ul.className = 'item-list';
+    const canReorderGroup = catItems.length >= 2;
     for (const item of catItems) {
-      ul.appendChild(createItemRow(item));
+      ul.appendChild(
+        createItemRow(item, {
+          allowReorder: canReorderGroup,
+          showDragPlaceholder: !canReorderGroup,
+        })
+      );
     }
 
     card.append(header, ul);
@@ -1173,6 +1322,7 @@ function addItemFromInput(event) {
       category,
       note: '',
       checked: false,
+      sortOrder: now,
       createdAt: now,
       updatedAt: now,
       deletedAt: null,

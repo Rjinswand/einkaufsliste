@@ -15,6 +15,7 @@ Keine externen Laufzeit-Abhängigkeiten: basiert komplett auf Node.js 24 (`node:
   - Innerhalb einer einzelnen Liste können Einträge zusätzlich über **Bereiche** gruppiert und gefiltert werden.
 - **Mehrfachauswahl & Aktionen pro Eintrag:**
   - Links in jeder Zeile befindet sich ein runder Auswahl-Button (Mehrfachauswahl ohne direktes `×`-Löschen), rechts die Checkbox für **Erledigt**.
+  - Offene Einträge lassen sich innerhalb eines Bereichs per **Drag & Drop** über den Griff (`⋮⋮`) – oder per Tastatur (`↑`/`↓`) – umsortieren; die Reihenfolge wird verschlüsselt synchronisiert.
   - Sobald mindestens ein Eintrag ausgewählt ist, erscheint unten eine Aktionsleiste zum **Löschen**, **Verschieben** oder **Kopieren** in eine andere Liste (jeweils mit **Rückgängig**-Funktion und direkter E2EE-Synchronisation beider Listen).
 - **Smart-Parsing:**
   - Einkaufen: `2 L Milch`, `Drogerie: 2x Shampoo`, `Aldi: 500g Haferflocken`

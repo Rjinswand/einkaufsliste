@@ -657,6 +657,61 @@ code {
   transform: scale(1);
 }
 
+/* Drag handle for reordering open items inside a category */
+.drag-handle {
+  width: 32px;
+  height: 44px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  flex-shrink: 0;
+  opacity: 0.48;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  border-radius: 8px;
+  font-size: 1.05rem;
+  line-height: 1;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.drag-handle:hover,
+.drag-handle:focus-visible {
+  opacity: 1;
+  color: var(--primary);
+  background: var(--surface-subtle);
+  outline: none;
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+}
+
+.drag-handle.is-placeholder {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.item-list.is-dragging {
+  position: relative;
+}
+
+.item-row.dragging {
+  position: relative;
+  z-index: 30;
+  background: var(--surface);
+  box-shadow: 0 10px 26px rgba(10, 35, 30, 0.2);
+  border-radius: 12px;
+  border-bottom-color: transparent;
+  opacity: 0.96;
+  outline: 1.5px solid var(--primary);
+  will-change: transform;
+}
+
 /* Right: done checkbox */
 .check-btn {
   width: 44px;

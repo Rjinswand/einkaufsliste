@@ -60,6 +60,7 @@ export function normalizeItem(raw) {
   const createdAt = Number.isFinite(raw.createdAt) ? raw.createdAt : 0;
   const updatedAt = Number.isFinite(raw.updatedAt) ? raw.updatedAt : createdAt;
   const deletedAt = Number.isFinite(raw.deletedAt) ? raw.deletedAt : null;
+  const sortOrder = Number.isFinite(raw.sortOrder) ? raw.sortOrder : createdAt;
 
   return {
     id: raw.id,
@@ -68,10 +69,21 @@ export function normalizeItem(raw) {
     category: String(raw.category ?? 'other').trim().slice(0, 48) || 'other',
     note: String(raw.note ?? '').trim().slice(0, 240),
     checked: Boolean(raw.checked),
+    sortOrder,
     createdAt,
     updatedAt,
     deletedAt,
   };
+}
+
+export function compareItems(a, b) {
+  const ao = Number.isFinite(a?.sortOrder) ? a.sortOrder : a?.createdAt ?? 0;
+  const bo = Number.isFinite(b?.sortOrder) ? b.sortOrder : b?.createdAt ?? 0;
+  if (ao !== bo) return ao - bo;
+  const ac = Number.isFinite(a?.createdAt) ? a.createdAt : 0;
+  const bc = Number.isFinite(b?.createdAt) ? b.createdAt : 0;
+  if (ac !== bc) return ac - bc;
+  return String(a?.id ?? '').localeCompare(String(b?.id ?? ''));
 }
 
 export function normalizeListDoc(raw) {
@@ -154,10 +166,7 @@ export function mergeListDocuments(localRaw, remoteRaw, now = Date.now()) {
   const items = mergeById(local.items, remote.items, cutoff, (a, b) => {
     if (a.checked !== b.checked) return a.checked ? a : b;
     return null;
-  }).sort((a, b) => {
-    if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
-    return a.id.localeCompare(b.id);
-  });
+  }).sort(compareItems);
 
   return {
     schema: customCategories.length > 0 || local.schema === 2 || remote.schema === 2 ? 2 : 1,
@@ -184,6 +193,43 @@ function resolveTransferCategory(categoryId, targetCategories) {
   return targetCategories.some((c) => c.id === safe) ? safe : 'other';
 }
 
+export function applyReorderItems(docRaw, orderedIds, now = Date.now()) {
+  const doc = normalizeListDoc(docRaw);
+  const validIds = Array.isArray(orderedIds) ? orderedIds : [];
+  if (validIds.length < 2) {
+    return { doc, changed: false };
+  }
+
+  const byId = new Map(doc.items.map((item) => [item.id, item]));
+  const targets = validIds.map((id) => byId.get(id)).filter((item) => item && item.deletedAt === null);
+  if (targets.length < 2) {
+    return { doc, changed: false };
+  }
+
+  // Reuse existing minimum sortOrder and step sequentially so newly added items (sortOrder = Date.now())
+  // still appear at the bottom of the category.
+  const currentOrders = targets.map((item) =>
+    Number.isFinite(item.sortOrder) ? item.sortOrder : item.createdAt ?? 0
+  );
+  const minOrder = Math.min(...currentOrders);
+
+  // If all existing values have distinct room, ensure strictly increasing values
+  let changed = false;
+  targets.forEach((item, index) => {
+    const nextOrder = minOrder + index;
+    if (item.sortOrder !== nextOrder) {
+      item.sortOrder = nextOrder;
+      item.updatedAt = now;
+      changed = true;
+    }
+  });
+
+  if (changed) {
+    doc.items.sort(compareItems);
+  }
+  return { doc, changed };
+}
+
 export function applyCopyItems(sourceRaw, targetRaw, itemIds, now = Date.now(), targetCategories = null) {
   const source = normalizeListDoc(sourceRaw);
   const target = normalizeListDoc(targetRaw);
@@ -199,6 +245,7 @@ export function applyCopyItems(sourceRaw, targetRaw, itemIds, now = Date.now(), 
       category: resolveTransferCategory(item.category, targetCategories),
       note: item.note,
       checked: false,
+      sortOrder: now + copiedItems.length,
       createdAt: now + copiedItems.length,
       updatedAt: now,
       deletedAt: null,
@@ -234,6 +281,7 @@ export function applyMoveItems(sourceRaw, targetRaw, itemIds, now = Date.now(), 
       category: resolveTransferCategory(item.category, targetCategories),
       note: item.note,
       checked: item.checked,
+      sortOrder: now + createdTargetIds.length,
       createdAt: now + createdTargetIds.length,
       updatedAt: now,
       deletedAt: null,

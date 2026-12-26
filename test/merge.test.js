@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   applyCopyItems,
   applyMoveItems,
+  applyReorderItems,
+  compareItems,
   createEmptyListDoc,
   getActiveItems,
   mergeListDocuments,
@@ -216,5 +218,67 @@ describe('merge module (schema 2: kind + customCategories + items)', () => {
     assert.equal(moved[0].name, 'Äpfel');
     assert.equal(moved[0].checked, true);
     assert.equal(moved[0].category, 'supermarkt');
+  });
+
+  it('reorders items within a group and keeps newly added items at the end', () => {
+    const doc = {
+      ...createEmptyListDoc('Supermarkt', '🛒', 1000, 'shopping'),
+      items: [
+        { id: 'a', name: 'Erstes', qty: '', category: 'supermarkt', note: '', checked: false, createdAt: 100, updatedAt: 100, deletedAt: null },
+        { id: 'b', name: 'Zweites', qty: '', category: 'supermarkt', note: '', checked: false, createdAt: 200, updatedAt: 200, deletedAt: null },
+        { id: 'c', name: 'Drittes', qty: '', category: 'supermarkt', note: '', checked: false, createdAt: 300, updatedAt: 300, deletedAt: null },
+        { id: 'other', name: 'Anderer Bereich', qty: '', category: 'drogerie', note: '', checked: false, createdAt: 150, updatedAt: 150, deletedAt: null },
+      ],
+    };
+
+    const reordered = applyReorderItems(doc, ['c', 'a', 'b'], 5000);
+    assert.equal(reordered.changed, true);
+
+    const groupAfter = getActiveItems(reordered.doc)
+      .filter((i) => i.category === 'supermarkt')
+      .sort(compareItems);
+    assert.deepEqual(
+      groupAfter.map((i) => i.id),
+      ['c', 'a', 'b']
+    );
+
+    // Other category item remains untouched
+    const otherItem = reordered.doc.items.find((i) => i.id === 'other');
+    assert.equal(otherItem.updatedAt, 150);
+
+    // Reordering to same order reports changed: false
+    const noop = applyReorderItems(reordered.doc, ['c', 'a', 'b'], 6000);
+    assert.equal(noop.changed, false);
+
+    // Newly added item with sortOrder = Date.now() lands after reordered items
+    reordered.doc.items.push({
+      id: 'd',
+      name: 'Viertes',
+      qty: '',
+      category: 'supermarkt',
+      note: '',
+      checked: false,
+      sortOrder: 7000,
+      createdAt: 7000,
+      updatedAt: 7000,
+      deletedAt: null,
+    });
+    const withNew = getActiveItems(reordered.doc)
+      .filter((i) => i.category === 'supermarkt')
+      .sort(compareItems);
+    assert.deepEqual(
+      withNew.map((i) => i.id),
+      ['c', 'a', 'b', 'd']
+    );
+
+    // Merge preserves reordered order deterministically
+    const merged = mergeListDocuments(reordered.doc, doc, 8000);
+    const mergedGroup = getActiveItems(merged)
+      .filter((i) => i.category === 'supermarkt')
+      .sort(compareItems);
+    assert.deepEqual(
+      mergedGroup.map((i) => i.id),
+      ['c', 'a', 'b', 'd']
+    );
   });
 });
