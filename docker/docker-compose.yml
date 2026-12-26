@@ -1,26 +1,33 @@
 # Einkaufsliste – App + nginx Reverse Proxy (TLS optional, s. .env.example)
+# Diese Datei liegt in docker/ – relative Pfade beziehen sich auf docker/
+# (Daten/Zertifikate liegen daher eine Ebene hoeher im Repo-Root: ../data, ../certs).
 #
-# Start (HTTP-only, nur lokal/LAN):
-#   cp .env.example .env   # optional anpassen
-#   docker compose up -d --build
+# Start (HTTP-only, nur lokal/LAN) – aus dem Repo-Root:
+#   cp docker/.env.example docker/.env   # optional anpassen
+#   docker compose -f docker/docker-compose.yml up -d --build
+# …oder erst nach docker/ wechseln:  cd docker && docker compose up -d --build
 #
 # Start mit HTTPS:
-#   Zertifikate nach ./certs legen (fullchain.pem + privkey.pem, z. B. von
-#   Let's Encrypt) bzw. CERTS_DIR/TLS_*_FILE in .env setzen, dann:
-#   docker compose up -d --build
+#   Zertifikate nach ../certs legen (fullchain.pem + privkey.pem, z. B. von
+#   Let's Encrypt) bzw. CERTS_DIR/TLS_*_FILE in docker/.env setzen, dann:
+#   docker compose -f docker/docker-compose.yml up -d --build
 #   -> Port 80 leitet auf HTTPS (443) um, App ist nur intern (kein Host-Port).
 #
-# Logs/Status:  docker compose logs -f   |   docker compose ps
-# Stoppen:      docker compose down      (Daten bleiben in ./data)
+# Logs/Status:  docker compose -f docker/docker-compose.yml logs -f  |  … ps
+# Stoppen:      docker compose -f docker/docker-compose.yml down   (Daten bleiben in ../data)
 #
-# Alternative für die SQLite-Daten statt Bind-Mount ./data:
+# Alternative für die SQLite-Daten statt Bind-Mount ../data:
 #   Volumes-Zeile der App ersetzen durch  - app-data:/app/data
 #   und unter `volumes:` ganz unten  app-data:  eintragen (dann NICHT die
-#   vorhandene ./data/einkaufsliste.sqlite weiterverwenden).
+#   vorhandene data/einkaufsliste.sqlite im Repo-Root weiterverwenden).
 
 services:
   app:
-    build: .
+    # Build-Kontext ist das Repo-Root (package.json, src/, public/ liegen dort),
+    # das Dockerfile selbst liegt in docker/
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
     image: einkaufsliste:latest
     container_name: einkaufsliste-app
     restart: unless-stopped
@@ -34,7 +41,8 @@ services:
       RATE_LIMIT_WINDOW_MS: "${RATE_LIMIT_WINDOW_MS:-60000}"
       RETENTION_DAYS: "${RETENTION_DAYS:-0}"
     volumes:
-      - ./data:/app/data
+      # SQLite-Datenbank im Repo-Root (relativ zu docker/)
+      - ../data:/app/data
     # Kein `ports:` – die App ist nur ueber den nginx-Container erreichbar.
     expose:
       - "3000"
@@ -63,9 +71,10 @@ services:
       - ./nginx/entrypoint.d/10-render-config.sh:/docker-entrypoint.d/10-render-config.sh:ro
       - ./nginx/templates:/etc/nginx/templates-custom:ro
       # TLS-Zertifikate (read-only). CERTS_DIR zeigt auf den Host-Ordner mit
-      # fullchain.pem/privkey.pem, z. B. ./certs oder /etc/letsencrypt/live/<domain>
-      - ${CERTS_DIR:-./certs}:/etc/nginx/certs:ro
+      # fullchain.pem/privkey.pem, z. B. ../certs oder (Let's Encrypt, wegen der
+      # Certbot-Symlinks) das ganze /etc/letsencrypt + TLS_*_FILE siehe .env.example
+      - ${CERTS_DIR:-../certs}:/etc/nginx/certs:ro
       # Webroot fuer Let's-Encrypt-Challenges (Host-certbot), optional:
-      - ./certbot/www:/var/www/certbot:ro
+      - ../certbot/www:/var/www/certbot:ro
     security_opt:
       - no-new-privileges:true

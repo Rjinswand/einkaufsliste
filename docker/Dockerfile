@@ -3,10 +3,10 @@
 # Einkaufsliste (E2EE-PWA) – Zero-Dependency-Node-App (Node >= 24, node:sqlite)
 # Keine npm-Abhängigkeiten vorhanden → kein `npm ci` nötig.
 #
-# Standalone:
-#   docker build -t einkaufsliste .
+# Standalone (aus dem Repo-Root, Build-Kontext ist das Repo-Root):
+#   docker build -f docker/Dockerfile -t einkaufsliste .
 #   docker run -d --name einkaufsliste -p 3000:3000 -v "$PWD/data:/app/data" einkaufsliste
-# Produktiv empfohlen: docker-compose.yml (Node nur intern, nginx davor).
+# Produktiv empfohlen: docker/docker-compose.yml (Node nur intern, nginx davor).
 
 FROM node:24-alpine
 
@@ -18,7 +18,7 @@ ENV NODE_ENV=production \
     DB_PATH=/app/data/einkaufsliste.sqlite \
     TRUST_PROXY=0
 
-# Nur Laufzeitdateien kopieren (Tests/Config bleiben draussen, siehe .dockerignore)
+# Nur Laufzeitdateien kopieren (Tests/Config bleiben draussen, siehe .dockerignore im Repo-Root)
 COPY --chown=node:node package.json ./
 COPY --chown=node:node src ./src
 COPY --chown=node:node public ./public
