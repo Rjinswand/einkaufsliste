@@ -22,6 +22,7 @@ import {
   applyCopyItems,
   applyMoveItems,
   applyReorderItems,
+  applySetCategory,
   applySetPriority,
   compareItems,
   createEmptyListDoc,
@@ -194,6 +195,8 @@ const el = {
   bulkSelectionCount: document.getElementById('bulk-selection-count'),
   btnBulkSelectAll: document.getElementById('btn-bulk-select-all'),
   btnBulkClearSelection: document.getElementById('btn-bulk-clear-selection'),
+  bulkCategorySelect: document.getElementById('bulk-category-select'),
+  btnBulkApplyCategory: document.getElementById('btn-bulk-apply-category'),
   btnBulkDelete: document.getElementById('btn-bulk-delete'),
   btnBulkMove: document.getElementById('btn-bulk-move'),
   btnBulkCopy: document.getElementById('btn-bulk-copy'),
@@ -903,6 +906,26 @@ function renderBulkActionBar() {
     const allSelected =
       visibleItems.length > 0 && visibleItems.every((i) => state.selectedItemIds.has(i.id));
     el.btnBulkSelectAll.textContent = allSelected ? 'Keine' : 'Alle';
+
+    if (entry) {
+      const categories = resolveListCategories(entry.doc);
+      const prevValue = el.bulkCategorySelect.value;
+      el.bulkCategorySelect.textContent = '';
+      for (const cat of categories) {
+        const opt = document.createElement('option');
+        opt.value = cat.id;
+        opt.textContent = `${cat.emoji} ${cat.label}`;
+        el.bulkCategorySelect.appendChild(opt);
+      }
+      if (categories.some((c) => c.id === prevValue)) {
+        el.bulkCategorySelect.value = prevValue;
+      } else if (
+        state.activeCategoryFilter !== 'all' &&
+        categories.some((c) => c.id === state.activeCategoryFilter)
+      ) {
+        el.bulkCategorySelect.value = state.activeCategoryFilter;
+      }
+    }
   }
 }
 
@@ -935,6 +958,50 @@ function toggleSelectAllVisibleItems() {
     }
   }
   renderActiveList();
+}
+
+function setCategoryForSelectedItems() {
+  const entry = getActiveEntry();
+  const ids = Array.from(state.selectedItemIds);
+  const categoryId = el.bulkCategorySelect.value;
+  if (!entry || ids.length === 0 || !categoryId) return;
+
+  const categories = resolveListCategories(entry.doc);
+  const catMeta = getCategoryMeta(categoryId, categories);
+
+  let previousSnapshot = [];
+  mutateActiveDoc((doc, now) => {
+    const res = applySetCategory(doc, ids, categoryId, now);
+    if (res.changed) {
+      doc.items = res.doc.items;
+      previousSnapshot = res.previous;
+    }
+  });
+
+  state.selectedItemIds.clear();
+  renderBulkActionBar();
+
+  if (previousSnapshot.length === 0) return;
+
+  const countText =
+    previousSnapshot.length === 1
+      ? `1 Eintrag → ${catMeta.emoji} ${catMeta.label}`
+      : `${previousSnapshot.length} Einträge → ${catMeta.emoji} ${catMeta.label}`;
+
+  showToast(countText, {
+    actionLabel: 'Rückgängig',
+    onAction: () => {
+      const prevMap = new Map(previousSnapshot.map((p) => [p.id, p.category]));
+      mutateActiveDoc((doc, now) => {
+        for (const item of doc.items) {
+          if (prevMap.has(item.id)) {
+            item.category = prevMap.get(item.id);
+            item.updatedAt = now;
+          }
+        }
+      });
+    },
+  });
 }
 
 function setPriorityForSelectedItems(rawPriority) {
@@ -2857,6 +2924,7 @@ function wireEvents() {
 
   el.btnBulkSelectAll.addEventListener('click', toggleSelectAllVisibleItems);
   el.btnBulkClearSelection.addEventListener('click', clearItemSelection);
+  el.btnBulkApplyCategory.addEventListener('click', setCategoryForSelectedItems);
   el.btnBulkDelete.addEventListener('click', deleteSelectedItemsWithUndo);
   el.btnBulkMove.addEventListener('click', () => openTransferModal('move'));
   el.btnBulkCopy.addEventListener('click', () => openTransferModal('copy'));

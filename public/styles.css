@@ -875,11 +875,41 @@ code {
 
 /* Floating bulk action bar */
 body.has-selection .app-main {
-  padding-bottom: calc(11.6rem + var(--safe-bottom));
+  padding-bottom: calc(14.6rem + var(--safe-bottom));
 }
 
 body.has-selection .toast {
-  bottom: calc(9.8rem + var(--safe-bottom));
+  bottom: calc(12.8rem + var(--safe-bottom));
+}
+
+.bulk-bar-category {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.bulk-cat-select {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 0.36rem 0.55rem;
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+
+.bulk-cat-select:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.bulk-cat-btn {
+  min-height: 34px;
+  padding: 0.32rem 0.7rem;
+  font-size: 0.8rem;
+  flex-shrink: 0;
 }
 
 .bulk-bar-priority {

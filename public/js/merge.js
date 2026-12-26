@@ -238,6 +238,23 @@ export function applyReorderItems(docRaw, orderedIds, now = Date.now()) {
   return { doc, changed };
 }
 
+export function applySetCategory(docRaw, itemIds, categoryId, now = Date.now()) {
+  const doc = normalizeListDoc(docRaw);
+  const idSet = new Set(Array.isArray(itemIds) ? itemIds : []);
+  const nextCategory = String(categoryId ?? 'other').trim().slice(0, 48) || 'other';
+  const previous = [];
+
+  for (const item of doc.items) {
+    if (!idSet.has(item.id) || item.deletedAt !== null) continue;
+    if (item.category === nextCategory) continue;
+    previous.push({ id: item.id, category: item.category });
+    item.category = nextCategory;
+    item.updatedAt = now;
+  }
+
+  return { doc, previous, changed: previous.length > 0 };
+}
+
 export function applySetPriority(docRaw, itemIds, priority, now = Date.now()) {
   const doc = normalizeListDoc(docRaw);
   const idSet = new Set(Array.isArray(itemIds) ? itemIds : []);

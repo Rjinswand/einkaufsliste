@@ -4,6 +4,7 @@ import {
   applyCopyItems,
   applyMoveItems,
   applyReorderItems,
+  applySetCategory,
   applySetPriority,
   compareItems,
   createEmptyListDoc,
@@ -319,5 +320,23 @@ describe('merge module (schema 2: kind + customCategories + items)', () => {
 
     const moved = applyMoveItems(res.doc, target, ['p1'], 8000);
     assert.equal(moved.nextTargetDoc.items[0].priority, 'high');
+  });
+
+  it('sets category for multiple selected items and records undo snapshot', () => {
+    const doc = {
+      ...createEmptyListDoc('Woche', '🛒', 1000, 'shopping'),
+      items: [
+        { id: 'c1', name: 'Äpfel', qty: '', category: 'other', note: '', checked: false, createdAt: 10, updatedAt: 10, deletedAt: null },
+        { id: 'c2', name: 'Wasser', qty: '', category: 'drinks', note: '', checked: false, createdAt: 20, updatedAt: 20, deletedAt: null },
+        { id: 'c3', name: 'Gelöscht', qty: '', category: 'other', note: '', checked: false, createdAt: 30, updatedAt: 30, deletedAt: 40 },
+      ],
+    };
+
+    const res = applySetCategory(doc, ['c1', 'c2', 'c3'], 'drinks', 5000);
+    assert.equal(res.changed, true);
+    assert.deepEqual(res.previous, [{ id: 'c1', category: 'other' }]);
+    assert.equal(res.doc.items.find((i) => i.id === 'c1').category, 'drinks');
+    assert.equal(res.doc.items.find((i) => i.id === 'c2').updatedAt, 20); // unchanged
+    assert.equal(res.doc.items.find((i) => i.id === 'c3').category, 'other'); // deleted ignored
   });
 });
