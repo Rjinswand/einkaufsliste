@@ -1,4 +1,8 @@
-import { getDefaultPresetForKind, normalizeListKind } from './categories.js';
+import {
+  getDefaultPresetForKind,
+  normalizeListKind,
+  resolveListCategories,
+} from './categories.js';
 
 const TOMBSTONE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -193,12 +197,40 @@ export function getActiveItems(doc) {
   return (doc?.items || []).filter((item) => item.deletedAt === null && item.name.length > 0);
 }
 
-function resolveTransferCategory(categoryId, targetCategories) {
+function normalizeCategoryLabel(label) {
+  return String(label ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+// Category resolution for move/copy between lists: keep the source category
+// when the target list has it (by id, or – for custom categories whose ids are
+// generated per list – by label, preferring an emoji match). Otherwise the
+// item ends up without a category ('other').
+function resolveTransferCategory(categoryId, targetCategories, sourceCategories = null) {
   const safe = String(categoryId ?? 'other').trim() || 'other';
   if (!Array.isArray(targetCategories) || targetCategories.length === 0) {
     return safe;
   }
-  return targetCategories.some((c) => c.id === safe) ? safe : 'other';
+  if (targetCategories.some((c) => c?.id === safe)) {
+    return safe;
+  }
+
+  const sourceCat = Array.isArray(sourceCategories)
+    ? sourceCategories.find((c) => c?.id === safe)
+    : null;
+  const sourceLabel = normalizeCategoryLabel(sourceCat?.label);
+  if (sourceLabel) {
+    const byLabelAndEmoji = targetCategories.find(
+      (c) =>
+        normalizeCategoryLabel(c?.label) === sourceLabel &&
+        String(c?.emoji ?? '') === String(sourceCat?.emoji ?? '')
+    );
+    if (byLabelAndEmoji) return byLabelAndEmoji.id;
+    const byLabel = targetCategories.find(
+      (c) => normalizeCategoryLabel(c?.label) === sourceLabel
+    );
+    if (byLabel) return byLabel.id;
+  }
+  return 'other';
 }
 
 export function applyReorderItems(docRaw, orderedIds, now = Date.now()) {
@@ -275,6 +307,7 @@ export function applySetPriority(docRaw, itemIds, priority, now = Date.now()) {
 export function applyCopyItems(sourceRaw, targetRaw, itemIds, now = Date.now(), targetCategories = null) {
   const source = normalizeListDoc(sourceRaw);
   const target = normalizeListDoc(targetRaw);
+  const sourceCategories = resolveListCategories(source);
   const idSet = new Set(Array.isArray(itemIds) ? itemIds : []);
   const copiedItems = [];
 
@@ -284,7 +317,7 @@ export function applyCopyItems(sourceRaw, targetRaw, itemIds, now = Date.now(), 
       id: createItemId(),
       name: item.name,
       qty: item.qty,
-      category: resolveTransferCategory(item.category, targetCategories),
+      category: resolveTransferCategory(item.category, targetCategories, sourceCategories),
       note: item.note,
       checked: false,
       priority: normalizePriority(item.priority),
@@ -307,6 +340,7 @@ export function applyCopyItems(sourceRaw, targetRaw, itemIds, now = Date.now(), 
 export function applyMoveItems(sourceRaw, targetRaw, itemIds, now = Date.now(), targetCategories = null) {
   const source = normalizeListDoc(sourceRaw);
   const target = normalizeListDoc(targetRaw);
+  const sourceCategories = resolveListCategories(source);
   const idSet = new Set(Array.isArray(itemIds) ? itemIds : []);
   const movedSourceIds = [];
   const createdTargetIds = [];
@@ -321,7 +355,7 @@ export function applyMoveItems(sourceRaw, targetRaw, itemIds, now = Date.now(), 
       id: createItemId(),
       name: item.name,
       qty: item.qty,
-      category: resolveTransferCategory(item.category, targetCategories),
+      category: resolveTransferCategory(item.category, targetCategories, sourceCategories),
       note: item.note,
       checked: item.checked,
       priority: normalizePriority(item.priority),

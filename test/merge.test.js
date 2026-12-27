@@ -194,6 +194,7 @@ describe('merge module (schema 2: kind + customCategories + items)', () => {
     assert.equal(copied[0].name, 'Milch');
     assert.equal(copied[0].checked, false);
     assert.equal(copied[0].category, 'other');
+    assert.equal(copied[1].category, 'other'); // 'drogerie' does not exist in the target list
     assert.equal(copied[0].note, 'Bio');
   });
 
@@ -221,6 +222,40 @@ describe('merge module (schema 2: kind + customCategories + items)', () => {
     assert.equal(moved[0].name, 'Äpfel');
     assert.equal(moved[0].checked, true);
     assert.equal(moved[0].category, 'supermarkt');
+  });
+
+  it('keeps a custom category on copy/move when the target has the same label under a different id, otherwise drops to other', () => {
+    const source = {
+      ...createEmptyListDoc('Quelle', '🛒', 1000, 'shopping'),
+      customCategories: [
+        { id: 'supermarkt', label: 'Supermarkt', emoji: '🏪', order: 0, updatedAt: 1, deletedAt: null },
+        { id: 'urlaub-a1b2c3', label: 'Urlaub', emoji: '🏖️', order: 1, updatedAt: 1, deletedAt: null },
+        { id: 'arbeit-x9y8z7', label: 'Arbeit', emoji: '💼', order: 2, updatedAt: 1, deletedAt: null },
+      ],
+      items: [
+        { id: 'u1', name: 'Sonnencreme', qty: '', category: 'urlaub-a1b2c3', note: '', checked: false, createdAt: 1, updatedAt: 1, deletedAt: null },
+        { id: 'u2', name: 'Laptop', qty: '', category: 'arbeit-x9y8z7', note: '', checked: true, createdAt: 2, updatedAt: 2, deletedAt: null },
+      ],
+    };
+    const target = createEmptyListDoc('Ziel', '🛒', 1000, 'shopping');
+    // Target list has its own "Urlaub" category (different id, two emoji
+    // variants) but no "Arbeit" at all.
+    const targetCats = [
+      { id: 'urlaub-alt01', label: 'Urlaub', emoji: '🧳' },
+      { id: 'urlaub-z9y8x7', label: 'urlaub', emoji: '🏖️' },
+      { id: 'other', label: 'Sonstiges', emoji: '📌' },
+    ];
+
+    const copied = applyCopyItems(source, target, ['u1', 'u2'], 4000, targetCats);
+    const copiedItems = getActiveItems(copied.nextTargetDoc);
+    assert.equal(copiedItems.find((i) => i.name === 'Sonnencreme').category, 'urlaub-z9y8x7');
+    assert.equal(copiedItems.find((i) => i.name === 'Laptop').category, 'other');
+
+    const moved = applyMoveItems(source, target, ['u1', 'u2'], 5000, targetCats);
+    const movedItems = getActiveItems(moved.nextTargetDoc);
+    assert.equal(movedItems.find((i) => i.name === 'Sonnencreme').category, 'urlaub-z9y8x7');
+    assert.equal(movedItems.find((i) => i.name === 'Laptop').category, 'other');
+    assert.equal(movedItems.find((i) => i.name === 'Laptop').checked, true);
   });
 
   it('reorders items within a group and keeps newly added items at the end', () => {
