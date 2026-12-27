@@ -82,6 +82,7 @@ let sseReconnectTimer = null;
 let sseBackoffMs = 1500;
 let syncInFlight = false;
 let syncRequestedAgain = false;
+const backgroundSyncInFlight = new Set(); // listIds currently synced in the background (startup sync of inactive lists)
 let toastTimer = null;
 let debouncePushTimer = null;
 
@@ -2050,6 +2051,102 @@ async function startSse() {
   sseBackoffMs = Math.min(sseBackoffMs * 1.8, 30_000);
 }
 
+// Syncs one inactive list in the background (no sync-status UI): creates it
+// on the server if needed, pushes local changes when dirty, otherwise pulls
+// remote changes (ETag/304). Mirrors the core of syncActiveList().
+async function syncBackgroundEntry(entry) {
+  if (!entry || !isWebCryptoAvailable() || !navigator.onLine) return;
+  // Lists known to be deleted on the server are only re-uploaded on demand
+  // when opened (same guard as syncActiveList without allowRecreate).
+  if (entry.deletedOnServer) return;
+  if (backgroundSyncInFlight.has(entry.listId)) return;
+  backgroundSyncInFlight.add(entry.listId);
+
+  try {
+    const secrets = await getSecrets(entry.masterKey);
+
+    if (!entry.existsOnServer) {
+      const blob = await encryptListPayload(secrets.encKey, entry.listId, entry.doc);
+      const createRes = await createRemoteList({
+        listId: entry.listId,
+        authToken: secrets.authToken,
+        iv: blob.iv,
+        ciphertext: blob.ciphertext,
+      });
+      if (createRes.created) {
+        entry.version = createRes.data.version;
+        entry.existsOnServer = true;
+        entry.deletedOnServer = false;
+        entry.dirty = false;
+        entry.lastSyncedAt = createRes.data.updatedAt;
+        persistEntry(entry);
+        renderDrawer();
+        return;
+      }
+      entry.existsOnServer = true;
+      entry.deletedOnServer = false;
+      persistEntry(entry);
+    }
+
+    if (entry.dirty) {
+      await pushEntryToServer(entry.listId);
+      renderDrawer();
+      return;
+    }
+
+    const etag = entry.version > 0 ? `"v${entry.version}"` : null;
+    const fetchRes = await fetchRemoteList({
+      listId: entry.listId,
+      authToken: secrets.authToken,
+      etag,
+    });
+    if (fetchRes.notModified) return;
+
+    const remoteDoc = await decryptListPayload(secrets.encKey, entry.listId, fetchRes.data);
+    entry.doc = normalizeListDoc(remoteDoc);
+    entry.version = fetchRes.data.version;
+    entry.existsOnServer = true;
+    entry.deletedOnServer = false;
+    entry.lastSyncedAt = fetchRes.data.updatedAt;
+    persistEntry(entry);
+    renderDrawer();
+  } catch (err) {
+    if (err?.status === 404) {
+      entry.existsOnServer = false;
+      entry.deletedOnServer = true;
+      persistEntry(entry);
+      renderDrawer();
+    }
+    // 403/network errors: leave the entry untouched – it retries on next
+    // startup or when the list is opened (same as pushEntryToServer).
+  } finally {
+    backgroundSyncInFlight.delete(entry.listId);
+    // The user opened this list while its background sync was running:
+    // sync it as the active list now that the background sync is done.
+    if (state.activeListId === entry.listId) {
+      schedulePush(100);
+    }
+  }
+}
+
+// Startup sync: syncs the active list first (with status UI), then every
+// other locally stored list in the background – sequentially, so a large
+// number of lists does not hammer the rate limit.
+async function syncAllLists() {
+  if (!isWebCryptoAvailable() || !navigator.onLine) return;
+  const listIds = Object.keys(state.entries || {});
+  if (listIds.length === 0) return;
+
+  if (state.activeListId && state.entries[state.activeListId]) {
+    await syncActiveList();
+  }
+  for (const listId of listIds) {
+    const entry = state.entries[listId];
+    if (!entry || listId === state.activeListId) continue;
+    await syncBackgroundEntry(entry);
+  }
+}
+
 async function syncActiveList({ allowRecreate = false } = {}) {
   const entry = getActiveEntry();
   if (!entry || !isWebCryptoAvailable()) return;
@@ -2059,13 +2156,13 @@ async function syncActiveList({ allowRecreate = false } = {}) {
     return;
   }
 
-  if (syncInFlight) {
+  const listId = entry.listId;
+  if (syncInFlight || backgroundSyncInFlight.has(listId)) {
     syncRequestedAgain = true;
     return;
   }
 
   syncInFlight = true;
-  const listId = entry.listId;
   setSyncStatus('syncing', 'Synchronisiert…');
 
   try {
@@ -3044,13 +3141,16 @@ async function init() {
           state.activeListId = pairs[0].listId;
           setActiveListId(pairs[0].listId);
           renderActiveList();
-          await syncActiveList();
+          await syncAllLists();
           startSse();
           return;
         }
       }
       const res = await openSharedList(location.hash);
-      if (res.ok) return;
+      if (res.ok) {
+        await syncAllLists();
+        return;
+      }
       showToast(res.error);
     } else {
       showToast('Ungültiger Listen-Link im Adressfeld.');
@@ -3061,7 +3161,7 @@ async function init() {
     updateAddressHash(state.entries[state.activeListId]);
     renderActiveList();
     if (isWebCryptoAvailable()) {
-      await syncActiveList();
+      await syncAllLists();
       startSse();
     }
   } else {
@@ -3071,7 +3171,7 @@ async function init() {
     renderActiveList();
     if (firstId && isWebCryptoAvailable()) {
       updateAddressHash(state.entries[firstId]);
-      await syncActiveList();
+      await syncAllLists();
       startSse();
     }
   }
