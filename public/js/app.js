@@ -33,6 +33,7 @@ import {
   normalizeListDoc,
   normalizePriority,
 } from './merge.js';
+import { buildBackup, buildPlaintextExport, parseBackup } from './backup.js';
 import {
   cloneDefaultListCategories,
   createListCategoryId,
@@ -105,6 +106,11 @@ const el = {
   btnDrawerListCats: document.getElementById('btn-drawer-list-cats'),
   btnDrawerShareMulti: document.getElementById('btn-drawer-share-multi'),
   btnInstallPwa: document.getElementById('btn-install-pwa'),
+  btnBackupDownload: document.getElementById('btn-backup-download'),
+  btnBackupImport: document.getElementById('btn-backup-import'),
+  backupImportFile: document.getElementById('backup-import-file'),
+  btnPlaintextExport: document.getElementById('btn-plaintext-export'),
+  backupStatus: document.getElementById('backup-status'),
   btnEditTitle: document.getElementById('btn-edit-title'),
   btnManageCategories: document.getElementById('btn-manage-categories'),
   activeEmoji: document.getElementById('active-list-emoji'),
@@ -2175,6 +2181,158 @@ async function startSse() {
   sseBackoffMs = Math.min(sseBackoffMs * 1.8, 30_000);
 }
 
+// --- Backup / Restore / plaintext export (drawer) --------------------------
+
+function setBackupStatus(message) {
+  el.backupStatus.textContent = message || '';
+  el.backupStatus.classList.toggle('hidden', !message);
+}
+
+function downloadJsonFile(filename, data) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function handleBackupDownload() {
+  const backup = buildBackup(Object.values(state.entries));
+  if (backup.lists.length === 0) {
+    setBackupStatus('Keine Listen zum Sichern vorhanden.');
+    return;
+  }
+  downloadJsonFile(`einkaufsliste-backup-${new Date().toISOString().slice(0, 10)}.json`, backup);
+  setBackupStatus(
+    `${backup.lists.length === 1 ? '1 Liste' : `${backup.lists.length} Listen`} im Backup gespeichert. ` +
+      'Datei sicher aufbewahren – sie enthält alle Master-Keys!'
+  );
+}
+
+function handlePlaintextExport() {
+  const entries = Object.values(state.entries)
+    .filter((e) => e?.doc)
+    .map((e) => ({ listId: e.listId, version: e.version, doc: e.doc }));
+  if (entries.length === 0) {
+    setBackupStatus('Keine Listen zum Exportieren vorhanden.');
+    return;
+  }
+  const data = buildPlaintextExport(entries);
+  downloadJsonFile(`einkaufsliste-export-${new Date().toISOString().slice(0, 10)}.json`, data);
+  setBackupStatus(
+    `${entries.length === 1 ? '1 Liste' : `${entries.length} Listen`} als Klartext exportiert. ` +
+      'Achtung: Die Datei ist unverschlüsselt!'
+  );
+}
+
+// Restores one { listId, masterKey } pair from a backup.
+// Returns { outcome: 'restored' | 'synced' } or { outcome: 'failed', reason }.
+async function restoreBackupCredential({ listId, masterKey }) {
+  const existing = state.entries[listId];
+  if (existing && existing.masterKey !== masterKey) {
+    return { outcome: 'failed', reason: 'Master-Key passt nicht zur bereits vorhandenen Liste' };
+  }
+
+  const secrets = await deriveSecrets(masterKey);
+
+  if (existing) {
+    // Allow re-upload in case the server previously reported this list as
+    // deleted – the backup is the source of truth for restoring it.
+    existing.deletedOnServer = false;
+    await syncBackgroundEntry(existing);
+    if (existing.deletedOnServer) {
+      return { outcome: 'failed', reason: 'existiert nicht mehr auf dem Server' };
+    }
+    if (existing.listId === state.activeListId) renderActiveList();
+    return { outcome: 'synced' };
+  }
+
+  const fetched = await fetchRemoteList({ listId, authToken: secrets.authToken });
+  if (fetched.notModified) {
+    return { outcome: 'failed', reason: 'keine Daten erhalten' };
+  }
+  const doc = await decryptListPayload(secrets.encKey, listId, fetched.data);
+  const entry = {
+    listId,
+    masterKey,
+    doc: normalizeListDoc(doc),
+    version: fetched.data.version,
+    dirty: false,
+    existsOnServer: true,
+    deletedOnServer: false,
+    lastSyncedAt: fetched.data.updatedAt,
+    addedAt: Date.now(),
+    listCategoryId: null,
+  };
+  state.entries[listId] = entry;
+  persistEntry(entry);
+  return { outcome: 'restored' };
+}
+
+async function handleBackupImport(event) {
+  const file = event.target.files?.[0];
+  event.target.value = '';
+  if (!file) return;
+
+  let parsed;
+  try {
+    parsed = parseBackup(JSON.parse(await file.text()));
+  } catch (err) {
+    const message = `Backup konnte nicht gelesen werden: ${err.message}`;
+    setBackupStatus(message);
+    showToast(message);
+    return;
+  }
+  if (parsed.credentials.length === 0) {
+    setBackupStatus('Keine gültigen Einträge im Backup gefunden.');
+    return;
+  }
+
+  const failures = [...parsed.errors];
+  let restored = 0;
+  let synced = 0;
+  let done = 0;
+  for (const credential of parsed.credentials) {
+    done += 1;
+    setBackupStatus(`Wiederherstellung läuft … (${done}/${parsed.credentials.length})`);
+    try {
+      const result = await restoreBackupCredential(credential);
+      if (result.outcome === 'restored') restored += 1;
+      else if (result.outcome === 'synced') synced += 1;
+      else failures.push(`${credential.listId.slice(0, 8)}…: ${result.reason}`);
+    } catch (err) {
+      failures.push(
+        `${credential.listId.slice(0, 8)}…: ${
+          err?.status === 404 ? 'existiert nicht auf dem Server' : err?.message || 'Fehler'
+        }`
+      );
+    }
+  }
+
+  if (!getActiveEntry()) {
+    const first = Object.values(state.entries)[0];
+    if (first) {
+      state.activeListId = first.listId;
+      state.activeCategoryFilter = 'all';
+      setActiveListId(first.listId);
+      updateAddressHash(first);
+    }
+  }
+  renderActiveList();
+  renderDrawer();
+  if (getActiveEntry()) startSse();
+
+  const summary =
+    `Fertig: ${restored} wiederhergestellt, ${synced} bereits vorhanden/synchronisiert, ` +
+    `${failures.length} Fehler.`;
+  setBackupStatus(failures.length ? `${summary} Details: ${failures.slice(0, 3).join(' ')}` : summary);
+  showToast(summary);
+}
+
 // Syncs one inactive list in the background (no sync-status UI): creates it
 // on the server if needed, pushes local changes when dirty, otherwise pulls
 // remote changes (ETag/304). Mirrors the core of syncActiveList().
@@ -3237,6 +3395,11 @@ function wireEvents() {
     state.deferredInstallPrompt = null;
     el.btnInstallPwa.classList.add('hidden');
   });
+
+  el.btnBackupDownload?.addEventListener('click', handleBackupDownload);
+  el.btnPlaintextExport?.addEventListener('click', handlePlaintextExport);
+  el.btnBackupImport?.addEventListener('click', () => el.backupImportFile?.click());
+  el.backupImportFile?.addEventListener('change', (event) => void handleBackupImport(event));
 }
 
 function registerServiceWorker() {

@@ -270,6 +270,23 @@
       <div id="drawer-filter-pills" class="drawer-filter-pills" role="tablist" aria-label="Listen nach Kategorie filtern"></div>
       <div id="drawer-lists" class="drawer-lists-container"></div>
       <div class="drawer-footer">
+        <div class="drawer-backup">
+          <button type="button" id="btn-backup-download" class="btn btn-secondary btn-block">
+            ⬇ Backup herunterladen (alle Master-Keys)
+          </button>
+          <button type="button" id="btn-backup-import" class="btn btn-secondary btn-block">
+            ⬆ Backup einspielen …
+          </button>
+          <input type="file" id="backup-import-file" accept=".json,application/json" class="hidden" />
+          <button type="button" id="btn-plaintext-export" class="btn btn-secondary btn-block">
+            📄 Alle Listen als Klartext exportieren
+          </button>
+          <p id="backup-status" class="drawer-note hidden" role="status"></p>
+          <p class="drawer-note">
+            🔐 Das Backup enthält alle Master-Keys – wie ein Passwort behandeln und
+            sicher aufbewahren. Der Klartext-Export ist unverschlüsselt!
+          </p>
+        </div>
         <p class="drawer-note">
           🔒 Deine Listen und Schlüssel liegen lokal in diesem Browser. Ein Konto ist nicht
           erforderlich.

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'einkaufsliste-shell-v16';
+const CACHE_NAME = 'einkaufsliste-shell-v17';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -15,6 +15,7 @@ const APP_SHELL_ASSETS = [
   './js/categories.js',
   './js/storage.js',
   './js/api.js',
+  './js/backup.js',
   './js/app.js',
 ];
 
