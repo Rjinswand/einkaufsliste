@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   applyCopyItems,
   applyMoveItems,
+  collectHistorySuggestions,
   applyReorderItems,
   applySetCategory,
   applySetPriority,
@@ -373,5 +374,74 @@ describe('merge module (schema 2: kind + customCategories + items)', () => {
     assert.equal(res.doc.items.find((i) => i.id === 'c1').category, 'drinks');
     assert.equal(res.doc.items.find((i) => i.id === 'c2').updatedAt, 20); // unchanged
     assert.equal(res.doc.items.find((i) => i.id === 'c3').category, 'other'); // deleted ignored
+  });
+
+  it('finds history suggestions by substring anywhere across all lists, most recent first', () => {
+    const item = (overrides) => ({
+      id: 'x', name: '', qty: '', category: 'other', note: '', checked: false,
+      priority: null, sortOrder: 0, createdAt: 0, updatedAt: 0, deletedAt: null,
+      ...overrides,
+    });
+    const currentDoc = {
+      ...createEmptyListDoc('Aktuell', '🛒', 1000, 'shopping'),
+      customCategories: [
+        { id: 'supermarkt', label: 'Supermarkt', emoji: '🏪', order: 0, updatedAt: 1, deletedAt: null },
+        { id: 'urlaub-z9', label: 'Urlaub', emoji: '🏖️', order: 1, updatedAt: 1, deletedAt: null },
+      ],
+      items: [
+        item({ id: 'c1', name: 'Tomate', qty: '500 g', category: 'supermarkt', checked: true, createdAt: 10, updatedAt: 100 }),
+        item({ id: 'c2', name: 'Milch', qty: '1 L', category: 'supermarkt', checked: false, createdAt: 10, updatedAt: 100 }),
+      ],
+    };
+    const otherDoc = {
+      ...createEmptyListDoc('Discounter', '🛒', 1000, 'shopping'),
+      customCategories: [
+        { id: 'urlaub-a1', label: 'Urlaub', emoji: '🏖️', order: 0, updatedAt: 1, deletedAt: null },
+        { id: 'arbeit-q7', label: 'Arbeit', emoji: '💼', order: 1, updatedAt: 1, deletedAt: null },
+      ],
+      items: [
+        item({ id: 'o1', name: 'Bio Tomaten', qty: '400 g', category: 'supermarkt', createdAt: 10, updatedAt: 200 }),
+        item({ id: 'o2', name: 'Sonnencreme', category: 'urlaub-a1', createdAt: 10, updatedAt: 300, deletedAt: 400 }),
+        item({ id: 'o3', name: 'Tomatenmark', category: 'arbeit-q7', createdAt: 10, updatedAt: 250 }),
+        item({ id: 'o4', name: 'Milch', qty: '1 L', category: 'supermarkt', createdAt: 10, updatedAt: 260 }),
+        item({ id: 'o5', name: 'Tomate', qty: '500 g', category: 'supermarkt', checked: true, createdAt: 10, updatedAt: 500 }),
+      ],
+    };
+    const entries = [
+      { listId: 'current', doc: currentDoc },
+      { listId: 'other', doc: otherDoc },
+    ];
+    const currentCategories = [
+      { id: 'supermarkt', label: 'Supermarkt', emoji: '🏪' },
+      { id: 'urlaub-z9', label: 'Urlaub', emoji: '🏖️' },
+      { id: 'other', label: 'Sonstiges', emoji: '📌' },
+    ];
+    const query = (q, extra = {}) =>
+      collectHistorySuggestions({ entries, query: q, currentListId: 'current', currentCategories, ...extra });
+
+    // "TOM" matches in the middle of names, case-insensitively, across lists.
+    // The duplicate Tomate (o5, newer) wins the dedupe; order is by recency.
+    const tom = query('TOM');
+    assert.deepEqual(tom.map((s) => s.name), ['Tomate', 'Tomatenmark', 'Bio Tomaten']);
+    assert.equal(tom[0].updatedAt, 500);
+    assert.equal(tom[0].categoryId, 'supermarkt');
+    assert.equal(tom[1].categoryId, 'other'); // 'Arbeit' does not exist in the current list
+    assert.equal(tom[1].categoryLabel, 'Sonstiges');
+    assert.equal(tom[2].sourceListTitle, 'Discounter');
+
+    // Custom category with same label but different id in the target list.
+    const sonne = query('sonne');
+    assert.equal(sonne.length, 1);
+    assert.equal(sonne[0].categoryId, 'urlaub-z9');
+    assert.equal(sonne[0].categoryLabel, 'Urlaub');
+
+    // Already-open items of the current list (incl. cross-list duplicates
+    // resolving to the same category) are not suggested again.
+    assert.deepEqual(query('milch'), []);
+
+    // Limit and empty queries.
+    assert.equal(query('tom', { limit: 2 }).length, 2);
+    assert.deepEqual(query('  '), []);
+    assert.deepEqual(query('gibtsnicht'), []);
   });
 });

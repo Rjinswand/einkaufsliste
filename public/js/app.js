@@ -24,6 +24,7 @@ import {
   applyReorderItems,
   applySetCategory,
   applySetPriority,
+  collectHistorySuggestions,
   compareItems,
   createEmptyListDoc,
   createItemId,
@@ -82,6 +83,8 @@ let sseReconnectTimer = null;
 let sseBackoffMs = 1500;
 let syncInFlight = false;
 let syncRequestedAgain = false;
+let historySuggestions = [];
+let historyActiveIndex = -1;
 const backgroundSyncInFlight = new Set(); // listIds currently synced in the background (startup sync of inactive lists)
 let toastTimer = null;
 let debouncePushTimer = null;
@@ -117,6 +120,7 @@ const el = {
   addForm: document.getElementById('add-item-form'),
   addInput: document.getElementById('add-item-input'),
   addCategorySelect: document.getElementById('add-category-select'),
+  addSuggestions: document.getElementById('add-suggestions'),
   filterBar: document.getElementById('category-filter-bar'),
   itemsEmpty: document.getElementById('items-empty'),
   itemsEmptySub: document.getElementById('items-empty-sub'),
@@ -1471,6 +1475,125 @@ function schedulePush(delayMs = 220) {
   }, delayMs);
 }
 
+// --- History autocomplete for the add-item input ---------------------------
+// While typing, items from the history of all lists whose name contains the
+// typed text anywhere are offered. Selecting one fills the input with the
+// historic name and presets the historic category (resolved against the
+// current list); quantity is *not* taken over and can be typed/edited.
+
+function hideHistorySuggestions() {
+  historySuggestions = [];
+  historyActiveIndex = -1;
+  el.addSuggestions.classList.add('hidden');
+  el.addSuggestions.replaceChildren();
+}
+
+function renderHistorySuggestions() {
+  const box = el.addSuggestions;
+  box.replaceChildren();
+  if (historySuggestions.length === 0) {
+    box.classList.add('hidden');
+    return;
+  }
+
+  historySuggestions.forEach((suggestion, index) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'suggestion-item' + (index === historyActiveIndex ? ' active' : '');
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', String(index === historyActiveIndex));
+
+    if (suggestion.qty) {
+      const qty = document.createElement('span');
+      qty.className = 'item-qty';
+      qty.textContent = suggestion.qty;
+      btn.appendChild(qty);
+    }
+
+    const name = document.createElement('span');
+    name.className = 'suggestion-name';
+    name.textContent = suggestion.name;
+    btn.appendChild(name);
+
+    const meta = document.createElement('span');
+    meta.className = 'suggestion-meta';
+    const catText = `${suggestion.categoryEmoji || ''} ${suggestion.categoryLabel || ''}`.trim();
+    meta.textContent =
+      suggestion.sourceListId && suggestion.sourceListId !== state.activeListId && suggestion.sourceListTitle
+        ? `${catText} · ${suggestion.sourceListTitle}`
+        : catText;
+    btn.appendChild(meta);
+
+    btn.addEventListener('mousedown', (event) => {
+      event.preventDefault();
+      selectHistorySuggestion(index);
+    });
+    btn.addEventListener('mouseenter', () => {
+      if (historyActiveIndex !== index) {
+        historyActiveIndex = index;
+        renderHistorySuggestions();
+      }
+    });
+
+    box.appendChild(btn);
+  });
+  box.classList.remove('hidden');
+}
+
+function updateHistorySuggestions() {
+  const entry = getActiveEntry();
+  if (!entry || !el.addInput.value.trim()) {
+    hideHistorySuggestions();
+    return;
+  }
+  historyActiveIndex = -1;
+  historySuggestions = collectHistorySuggestions({
+    entries: Object.values(state.entries),
+    query: el.addInput.value,
+    currentListId: entry.listId,
+    currentCategories: resolveListCategories(entry.doc),
+  });
+  renderHistorySuggestions();
+}
+
+function selectHistorySuggestion(index) {
+  const suggestion = historySuggestions[index];
+  if (!suggestion) return;
+
+  // Only name + category are taken over; quantity stays empty/editable.
+  el.addInput.value = suggestion.name;
+  const hasOption = [...el.addCategorySelect.options].some((o) => o.value === suggestion.categoryId);
+  el.addCategorySelect.value = hasOption ? suggestion.categoryId : 'auto';
+
+  hideHistorySuggestions();
+  el.addInput.focus();
+  try {
+    const len = el.addInput.value.length;
+    el.addInput.setSelectionRange(len, len);
+  } catch {
+    // ignore (input types without selection API)
+  }
+}
+
+function handleAddInputKeydown(event) {
+  if (el.addSuggestions.classList.contains('hidden') || historySuggestions.length === 0) return;
+
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    historyActiveIndex =
+      event.key === 'ArrowDown'
+        ? Math.min(historyActiveIndex + 1, historySuggestions.length - 1)
+        : Math.max(historyActiveIndex - 1, -1);
+    renderHistorySuggestions();
+    el.addSuggestions.querySelector('.suggestion-item.active')?.scrollIntoView({ block: 'nearest' });
+  } else if (event.key === 'Enter' && historyActiveIndex >= 0) {
+    event.preventDefault();
+    selectHistorySuggestion(historyActiveIndex);
+  } else if (event.key === 'Escape') {
+    hideHistorySuggestions();
+  }
+}
+
 function addItemFromInput(event) {
   event.preventDefault();
   const entry = getActiveEntry();
@@ -1505,6 +1628,7 @@ function addItemFromInput(event) {
     });
   });
 
+  hideHistorySuggestions();
   el.addInput.value = '';
   if (state.activeCategoryFilter === 'all') {
     el.addCategorySelect.value = 'auto';
@@ -2289,6 +2413,7 @@ async function syncActiveList({ allowRecreate = false } = {}) {
 
 async function selectList(listId) {
   if (!state.entries[listId]) return;
+  hideHistorySuggestions();
   stopSse();
   state.activeListId = listId;
   state.activeCategoryFilter = 'all';
@@ -3000,6 +3125,14 @@ function wireEvents() {
   }
 
   el.addForm.addEventListener('submit', addItemFromInput);
+  el.addInput.addEventListener('input', updateHistorySuggestions);
+  el.addInput.addEventListener('keydown', handleAddInputKeydown);
+  el.addInput.addEventListener('focus', updateHistorySuggestions);
+  el.addInput.addEventListener('blur', () => {
+    setTimeout(() => {
+      if (document.activeElement !== el.addInput) hideHistorySuggestions();
+    }, 150);
+  });
   el.formAddCategory.addEventListener('submit', addCategoryFromForm);
 
   el.btnToggleCompleted.addEventListener('click', () => {

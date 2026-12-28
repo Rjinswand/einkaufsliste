@@ -1,4 +1,5 @@
 import {
+  FALLBACK_CATEGORY,
   getDefaultPresetForKind,
   normalizeListKind,
   resolveListCategories,
@@ -231,6 +232,84 @@ function resolveTransferCategory(categoryId, targetCategories, sourceCategories 
     if (byLabel) return byLabel.id;
   }
   return 'other';
+}
+
+// History autocomplete for the add-item input: finds items across all
+// locally known lists whose name contains the query anywhere
+// (case-insensitive substring, e.g. "tom" matches "Tomate" and
+// "Bio Tomaten"). Checked and tombstoned items count as history;
+// items that are currently open in the target list are excluded.
+// The returned categoryId is already resolved against the target list
+// (by id, or by label for custom categories – see resolveTransferCategory).
+// Results are de-duplicated (name+qty+source category, newest wins) and
+// sorted by most recently used first.
+export function collectHistorySuggestions({
+  entries,
+  query,
+  currentListId = null,
+  currentCategories = null,
+  limit = 8,
+} = {}) {
+  const needle = String(query ?? '').trim().toLowerCase();
+  if (!needle || !Array.isArray(entries)) return [];
+
+  const currentEntry = entries.find((e) => e?.listId === currentListId) || null;
+  const targetCategories =
+    currentCategories ||
+    (currentEntry?.doc ? resolveListCategories(currentEntry.doc) : null);
+  const targetById = new Map((targetCategories || []).map((c) => [c.id, c]));
+
+  const openKeys = new Set();
+  if (currentEntry?.doc) {
+    for (const item of currentEntry.doc.items || []) {
+      if (item.deletedAt === null && !item.checked && item.name) {
+        openKeys.add(`${item.name.toLowerCase()}|${item.category || 'other'}`);
+      }
+    }
+  }
+
+  const byKey = new Map();
+  for (const entry of entries) {
+    const doc = entry?.doc;
+    if (!doc || !Array.isArray(doc.items)) continue;
+    const sourceCategories = resolveListCategories(doc);
+    for (const item of doc.items) {
+      if (!item?.name || !item.name.toLowerCase().includes(needle)) continue;
+
+      const categoryId = targetCategories
+        ? resolveTransferCategory(item.category, targetCategories, sourceCategories)
+        : item.category || 'other';
+      if (openKeys.has(`${item.name.toLowerCase()}|${categoryId}`)) {
+        continue; // already open (unchecked) in the target list
+      }
+
+      const ts = Number.isFinite(item.updatedAt)
+        ? item.updatedAt
+        : Number.isFinite(item.createdAt)
+          ? item.createdAt
+          : 0;
+      const key = `${item.name.toLowerCase()}|${item.qty || ''}|${item.category || 'other'}`;
+      const existing = byKey.get(key);
+      if (existing && existing.updatedAt >= ts) continue;
+
+      const catMeta = targetById.get(categoryId) || FALLBACK_CATEGORY;
+      byKey.set(key, {
+        name: item.name,
+        qty: item.qty || '',
+        categoryId,
+        categoryLabel: catMeta.label,
+        categoryEmoji: catMeta.emoji || '',
+        sourceListId: entry.listId || null,
+        sourceListTitle: doc.title || '',
+        updatedAt: ts,
+      });
+    }
+  }
+
+  const safeLimit = Math.max(1, Math.min(50, Math.floor(limit) || 8));
+  return [...byKey.values()]
+    .sort((a, b) => b.updatedAt - a.updatedAt || a.name.localeCompare(b.name, 'de'))
+    .slice(0, safeLimit);
 }
 
 export function applyReorderItems(docRaw, orderedIds, now = Date.now()) {
