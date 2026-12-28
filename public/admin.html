@@ -102,17 +102,61 @@
         <p id="stats-error" class="error hidden" role="alert"></p>
         <div id="stats-grid" class="stats-grid"></div>
 
+        <section id="content-view" class="card">
+          <h2>Liste anzeigen / entschlüsseln</h2>
+          <p id="content-list-meta" class="muted"></p>
+          <form id="secret-form" autocomplete="off" class="secret-form">
+            <label class="field secret-field">
+              <span>Share-Link oder Master-Key</span>
+              <input
+                type="text"
+                id="secret-input"
+                autocomplete="off"
+                placeholder="Share-Link oder Master-Key eingeben …"
+              />
+            </label>
+            <label class="field secret-field">
+              <span>Listen-ID (falls nur Master-Key eingegeben wird)</span>
+              <input
+                type="text"
+                id="lookup-id"
+                autocomplete="off"
+                placeholder="Listen-ID (optional bei vollständigem Share-Link)"
+              />
+            </label>
+            <button type="submit" class="btn btn-primary">Details anzeigen</button>
+          </form>
+          <p class="hint">
+            Eingeben kannst du einen vollständigen Share-Link, ein
+            <code>id.key</code>-Fragment oder die Listen-ID plus Master-Key
+            (43 Zeichen) in den beiden Feldern. Nur mit Listen-ID (ohne Secret)
+            werden die Metadaten angezeigt. Die Entschlüsselung erfolgt nur
+            lokal in diesem Browser.
+          </p>
+          <p id="content-error" class="error hidden" role="alert"></p>
+          <div id="content-result"></div>
+        </section>
+
         <h2>Listen <span id="lists-total" class="muted"></span></h2>
+        <div id="bulk-bar" class="bulk-bar hidden">
+          <span id="bulk-count" class="muted"></span>
+          <button type="button" id="btn-delete-selected" class="btn btn-danger btn-sm">Ausgewählte löschen</button>
+          <button type="button" id="btn-clear-selection" class="btn btn-secondary btn-sm">Auswahl aufheben</button>
+        </div>
         <p id="lists-error" class="error hidden" role="alert"></p>
+        <p id="lists-success" class="success hidden" role="status"></p>
         <div class="table-wrap">
           <table class="lists-table">
             <thead>
               <tr>
-                <th>Listen-ID</th>
-                <th>Version</th>
-                <th>Größe</th>
-                <th>Erstellt</th>
-                <th>Zuletzt geändert</th>
+                <th class="check-cell">
+                  <input type="checkbox" id="check-all-lists" aria-label="Alle Listen dieser Seite auswählen" />
+                </th>
+                <th><button type="button" class="sort-btn" data-sort="id">Listen-ID <span class="sort-indicator"></span></button></th>
+                <th><button type="button" class="sort-btn" data-sort="version">Version <span class="sort-indicator"></span></button></th>
+                <th><button type="button" class="sort-btn" data-sort="sizeBytes">Größe <span class="sort-indicator"></span></button></th>
+                <th><button type="button" class="sort-btn" data-sort="createdAt">Erstellt <span class="sort-indicator"></span></button></th>
+                <th><button type="button" class="sort-btn" data-sort="updatedAt">Zuletzt geändert <span class="sort-indicator"></span></button></th>
                 <th>Aktion</th>
               </tr>
             </thead>
@@ -124,32 +168,20 @@
           <span id="page-info" class="muted"></span>
           <button type="button" id="btn-next-page" class="btn btn-secondary btn-sm">Weiter →</button>
         </div>
-
-        <section id="content-view" class="card hidden">
-          <h2>Listeninhalt</h2>
-          <p id="content-list-meta" class="muted"></p>
-          <form id="secret-form" autocomplete="off" class="secret-form">
-            <label class="field secret-field">
-              <span>Secret (Master-Key) dieser Liste</span>
-              <input
-                type="text"
-                id="secret-input"
-                autocomplete="off"
-                placeholder="Master-Key oder kompletter Share-Link eingeben …"
-              />
-            </label>
-            <button type="submit" class="btn btn-primary">Entschlüsseln &amp; anzeigen</button>
-          </form>
-          <p class="hint">
-            Eingegeben wird der Schlüssel (43 Zeichen) oder ein vollständiger
-            Share-Link der gewählten Liste. Die Entschlüsselung erfolgt nur lokal
-            in diesem Browser.
-          </p>
-          <p id="content-error" class="error hidden" role="alert"></p>
-          <div id="content-result"></div>
-        </section>
       </section>
     </main>
+
+    <div id="confirm-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+      <div class="card confirm-card">
+        <h2 id="confirm-title">Listen endgültig löschen?</h2>
+        <p id="confirm-text"></p>
+        <p id="confirm-error" class="error hidden" role="alert"></p>
+        <div class="confirm-actions">
+          <button type="button" id="btn-confirm-delete" class="btn btn-danger">Endgültig löschen</button>
+          <button type="button" id="btn-cancel-delete" class="btn btn-secondary">Abbrechen</button>
+        </div>
+      </div>
+    </div>
 
     <script type="module" src="./js/admin.js"></script>
   </body>

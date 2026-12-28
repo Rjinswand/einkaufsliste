@@ -18,8 +18,10 @@ for (const id of [
   'change-password-form', 'current-password', 'new-password', 'new-password-confirm',
   'change-password-error', 'change-password-success',
   'stats-grid', 'stats-error',
-  'lists-body', 'lists-error', 'lists-total', 'page-info', 'btn-prev-page', 'btn-next-page',
-  'content-view', 'content-list-meta', 'secret-form', 'secret-input', 'content-error', 'content-result',
+  'lists-body', 'lists-error', 'lists-success', 'lists-total', 'page-info', 'btn-prev-page', 'btn-next-page',
+  'check-all-lists', 'bulk-bar', 'bulk-count', 'btn-delete-selected', 'btn-clear-selection',
+  'content-view', 'content-list-meta', 'secret-form', 'secret-input', 'lookup-id', 'content-error', 'content-result',
+  'confirm-overlay', 'confirm-text', 'confirm-error', 'btn-confirm-delete', 'btn-cancel-delete',
 ]) {
   el[id] = document.getElementById(id);
 }
@@ -27,6 +29,10 @@ for (const id of [
 let currentList = null; // { id, version, sizeBytes, updatedAt } selected for content view
 let pageOffset = 0;
 let totalLists = 0;
+let sortField = 'updatedAt';
+let sortOrder = 'desc';
+const selectedIds = new Set(); // survives pagination
+let currentPageIds = [];
 
 function showView(name) {
   el['login-view'].classList.toggle('hidden', name !== 'login');
@@ -116,10 +122,35 @@ async function loadStats() {
   );
 }
 
+function updateSortIndicators() {
+  document.querySelectorAll('.sort-btn').forEach((btn) => {
+    const indicator = btn.querySelector('.sort-indicator');
+    const active = btn.dataset.sort === sortField;
+    if (indicator) indicator.textContent = active ? (sortOrder === 'asc' ? '▲' : '▼') : '';
+    const th = btn.closest('th');
+    if (th) th.setAttribute('aria-sort', active ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none');
+  });
+}
+
+function updateBulkBar() {
+  const count = selectedIds.size;
+  el['bulk-bar'].classList.toggle('hidden', count === 0);
+  el['bulk-count'].textContent =
+    count === 1 ? '1 Liste ausgewählt' : `${count} Listen ausgewählt`;
+  el['btn-delete-selected'].disabled = count === 0;
+
+  const checkAll = el['check-all-lists'];
+  const pageSelected = currentPageIds.filter((id) => selectedIds.has(id)).length;
+  checkAll.checked = currentPageIds.length > 0 && pageSelected === currentPageIds.length;
+  checkAll.indeterminate = pageSelected > 0 && pageSelected < currentPageIds.length;
+}
+
 async function loadLists(offset) {
   pageOffset = Math.max(0, offset);
   showError(el['lists-error'], '');
-  const { status, data } = await api(`${ADMIN_API_BASE}/lists?limit=${PAGE_SIZE}&offset=${pageOffset}`);
+  const { status, data } = await api(
+    `${ADMIN_API_BASE}/lists?limit=${PAGE_SIZE}&offset=${pageOffset}&sort=${sortField}&order=${sortOrder}`
+  );
   if (status === 401) {
     showView('login');
     return;
@@ -130,13 +161,20 @@ async function loadLists(offset) {
   }
 
   totalLists = data.total;
+  currentPageIds = (data.lists || []).map((row) => row.id);
+
+  // Page vanished after deletions: step back to the previous page.
+  if (currentPageIds.length === 0 && totalLists > 0 && pageOffset > 0) {
+    return loadLists(pageOffset - PAGE_SIZE);
+  }
+
   const tbody = el['lists-body'];
   tbody.replaceChildren();
 
   if (!data.lists || data.lists.length === 0) {
     const tr = document.createElement('tr');
     const td = document.createElement('td');
-    td.colSpan = 6;
+    td.colSpan = 7;
     td.className = 'empty-cell';
     td.textContent = 'Keine Listen vorhanden.';
     tr.appendChild(td);
@@ -144,6 +182,20 @@ async function loadLists(offset) {
   } else {
     for (const row of data.lists) {
       const tr = document.createElement('tr');
+
+      const checkCell = document.createElement('td');
+      checkCell.className = 'check-cell';
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.className = 'list-checkbox';
+      checkbox.checked = selectedIds.has(row.id);
+      checkbox.setAttribute('aria-label', `Liste ${row.id} auswählen`);
+      checkbox.addEventListener('change', () => {
+        if (checkbox.checked) selectedIds.add(row.id);
+        else selectedIds.delete(row.id);
+        updateBulkBar();
+      });
+      checkCell.appendChild(checkbox);
 
       const idCell = document.createElement('td');
       idCell.className = 'list-id-cell';
@@ -170,7 +222,7 @@ async function loadLists(offset) {
       btn.addEventListener('click', () => selectListForContent(row));
       actionCell.appendChild(btn);
 
-      tr.append(idCell, versionCell, sizeCell, createdCell, updatedCell, actionCell);
+      tr.append(checkCell, idCell, versionCell, sizeCell, createdCell, updatedCell, actionCell);
       tbody.appendChild(tr);
     }
   }
@@ -182,11 +234,14 @@ async function loadLists(offset) {
     totalLists > 0 ? `Seite ${currentPage} von ${pages} · ${totalLists} Listen` : 'Keine Listen';
   el['btn-prev-page'].disabled = pageOffset <= 0;
   el['btn-next-page'].disabled = pageOffset + PAGE_SIZE >= totalLists;
+  updateSortIndicators();
+  updateBulkBar();
 }
 
 function selectListForContent(row) {
   currentList = row;
   el['content-view'].classList.remove('hidden');
+  el['lookup-id'].value = row.id;
   el['content-list-meta'].textContent =
     `ID: ${row.id} · Version ${row.version} · ${formatBytes(row.sizeBytes)} · ` +
     `zuletzt geändert ${formatDate(row.updatedAt)}`;
@@ -197,13 +252,73 @@ function selectListForContent(row) {
   el['content-view'].scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-function extractMasterKey(value, listId) {
-  const trimmed = String(value || '').trim();
-  if (!trimmed) return null;
-  const pair = parseShareBundleInput(trimmed).find((p) => p.listId === listId);
-  if (pair) return pair.masterKey;
-  if (/^[A-Za-z0-9_-]{43}$/.test(trimmed)) return trimmed;
-  return null;
+function renderMetaOnly(meta) {
+  const result = el['content-result'];
+  result.replaceChildren();
+
+  const heading = document.createElement('h3');
+  heading.textContent = 'Metadaten der Liste';
+  result.appendChild(heading);
+
+  const dl = document.createElement('dl');
+  dl.className = 'meta-list';
+  const rows = [
+    ['Listen-ID', meta.id],
+    ['Version', String(meta.version)],
+    ['Größe (Ciphertext)', formatBytes(meta.sizeBytes)],
+    ['Erstellt', formatDate(meta.createdAt)],
+    ['Zuletzt geändert', formatDate(meta.updatedAt)],
+  ];
+  for (const [label, value] of rows) {
+    const wrap = document.createElement('div');
+    const dt = document.createElement('dt');
+    dt.textContent = `${label}: `;
+    const dd = document.createElement('dd');
+    dd.textContent = value;
+    wrap.append(dt, dd);
+    dl.appendChild(wrap);
+  }
+  result.appendChild(dl);
+
+  const hint = document.createElement('p');
+  hint.className = 'muted';
+  hint.textContent =
+    'Nur Metadaten – zur Anzeige des Inhalts bitte den Master-Key oder einen vollständigen Share-Link eingeben.';
+  result.appendChild(hint);
+}
+
+// Resolves the lookup form inputs to { targetId, masterKey }.
+// Accepts: a share link / id.key / bundle fragment in the secret field
+// (a typed Listen-ID selects the matching pair of a bundle), or a bare
+// master key combined with the Listen-ID field (or a table-selected list).
+function resolveLookupTarget(secretRaw, idInput) {
+  const secret = String(secretRaw || '').trim();
+  const typedId = String(idInput || '').trim();
+  const pairs = secret ? parseShareBundleInput(secret) : [];
+
+  if (pairs.length > 0) {
+    if (typedId) {
+      const pair = pairs.find((p) => p.listId === typedId);
+      if (!pair) return { error: 'Der eingegebene Link gehört nicht zur angegebenen Listen-ID.' };
+      return { targetId: pair.listId, masterKey: pair.masterKey };
+    }
+    if (pairs.length === 1) {
+      return { targetId: pairs[0].listId, masterKey: pairs[0].masterKey };
+    }
+    return { error: 'Der Link enthält mehrere Listen. Bitte zusätzlich die Listen-ID angeben.' };
+  }
+
+  if (secret && !/^[A-Za-z0-9_-]{43}$/.test(secret)) {
+    return { error: 'Secret ungültig. Bitte Master-Key (43 Zeichen) oder einen vollständigen Share-Link eingeben.' };
+  }
+
+  const targetId = typedId || currentList?.id || null;
+  if (!targetId) {
+    return secret
+      ? { error: 'Bitte zusätzlich die Listen-ID angeben oder eine Liste in der Tabelle auswählen.' }
+      : { error: 'Bitte Share-Link eingeben oder Listen-ID (und Master-Key) angeben.' };
+  }
+  return { targetId, masterKey: secret || null };
 }
 
 function renderContent(doc, fetched) {
@@ -287,28 +402,66 @@ function renderContent(doc, fetched) {
   result.appendChild(details);
 }
 
-async function handleSecretSubmit(event) {
+async function handleLookupSubmit(event) {
   event.preventDefault();
   showError(el['content-error'], '');
-  if (!currentList) return;
 
-  const masterKey = extractMasterKey(el['secret-input'].value, currentList.id);
+  const { targetId, masterKey, error } = resolveLookupTarget(
+    el['secret-input'].value,
+    el['lookup-id'].value
+  );
+  if (error) {
+    showError(el['content-error'], error);
+    return;
+  }
+  el['lookup-id'].value = targetId;
+
+  // Only an ID given (no secret): show the metadata available to the admin.
   if (!masterKey) {
-    showError(el['content-error'], 'Secret ungültig oder passt nicht zu dieser Liste.');
+    try {
+      const { status, data } = await api(`${ADMIN_API_BASE}/lists/${encodeURIComponent(targetId)}`);
+      if (status === 401) {
+        showView('login');
+        return;
+      }
+      if (status === 404) {
+        showError(el['content-error'], 'Liste nicht gefunden (existiert nicht oder wurde gelöscht).');
+        return;
+      }
+      if (status !== 200 || !data) {
+        showError(el['content-error'], data?.error || 'Metadaten konnten nicht geladen werden.');
+        return;
+      }
+      currentList = data;
+      el['content-list-meta'].textContent =
+        `ID: ${data.id} · Version ${data.version} · ${formatBytes(data.sizeBytes)} · ` +
+        `zuletzt geändert ${formatDate(data.updatedAt)}`;
+      renderMetaOnly(data);
+    } catch {
+      showError(el['content-error'], 'Server nicht erreichbar.');
+    }
     return;
   }
 
   try {
     const secrets = await deriveSecrets(masterKey);
     const fetched = await fetchRemoteList({
-      listId: currentList.id,
+      listId: targetId,
       authToken: secrets.authToken,
     });
     if (fetched.notModified) {
       showError(el['content-error'], 'Keine Daten erhalten.');
       return;
     }
-    const doc = await decryptListPayload(secrets.encKey, currentList.id, fetched.data);
+    const doc = await decryptListPayload(secrets.encKey, targetId, fetched.data);
+    currentList = {
+      id: targetId,
+      version: fetched.data.version,
+      sizeBytes: currentList?.id === targetId ? currentList.sizeBytes : undefined,
+      updatedAt: fetched.data.updatedAt,
+    };
+    el['content-list-meta'].textContent =
+      `ID: ${targetId} · Version ${fetched.data.version} · zuletzt geändert ${formatDate(fetched.data.updatedAt)}`;
     renderContent(doc, fetched.data);
   } catch (err) {
     if (err?.status === 404) {
@@ -318,6 +471,64 @@ async function handleSecretSubmit(event) {
     } else {
       showError(el['content-error'], 'Entschlüsselung fehlgeschlagen. Bitte Secret prüfen.');
     }
+  }
+}
+
+function openDeleteConfirm() {
+  const count = selectedIds.size;
+  if (count === 0) return;
+  el['confirm-text'].textContent =
+    `${count === 1 ? 'Die ausgewählte Liste wird' : `Die ${count} ausgewählten Listen werden`} ` +
+    'endgültig vom Server gelöscht. Alle Besitzer:innen verlieren dadurch sofort ' +
+    'den Zugriff – dies lässt sich nicht rückgängig machen.';
+  showError(el['confirm-error'], '');
+  el['confirm-overlay'].classList.remove('hidden');
+}
+
+function closeDeleteConfirm() {
+  el['confirm-overlay'].classList.add('hidden');
+}
+
+async function confirmDeleteSelected() {
+  const ids = [...selectedIds];
+  if (ids.length === 0) return;
+  showError(el['confirm-error'], '');
+  try {
+    const { status, data } = await api(`${ADMIN_API_BASE}/lists/delete`, {
+      method: 'POST',
+      body: { ids },
+    });
+    if (status === 401) {
+      closeDeleteConfirm();
+      showView('login');
+      return;
+    }
+    if (status !== 200 || !data) {
+      showError(el['confirm-error'], data?.error || 'Löschen fehlgeschlagen.');
+      return;
+    }
+
+    closeDeleteConfirm();
+    for (const id of data.deleted) selectedIds.delete(id);
+    if (currentList && data.deleted.includes(currentList.id)) {
+      currentList = null;
+      el['lookup-id'].value = '';
+      el['secret-input'].value = '';
+      el['content-list-meta'].textContent = '';
+      el['content-result'].replaceChildren();
+    }
+    const deletedCount = data.deleted.length;
+    showError(
+      el['lists-success'],
+      deletedCount === 1
+        ? '1 Liste wurde gelöscht.'
+        : `${deletedCount} Listen wurden gelöscht.` +
+            (data.missing?.length ? ` ${data.missing.length} waren bereits nicht mehr vorhanden.` : '')
+    );
+    void loadStats();
+    void loadLists(pageOffset);
+  } catch {
+    showError(el['confirm-error'], 'Server nicht erreichbar.');
   }
 }
 
@@ -445,6 +656,47 @@ el['btn-logout'].addEventListener('click', async () => {
 
 el['btn-prev-page'].addEventListener('click', () => void loadLists(pageOffset - PAGE_SIZE));
 el['btn-next-page'].addEventListener('click', () => void loadLists(pageOffset + PAGE_SIZE));
-el['secret-form'].addEventListener('submit', (event) => void handleSecretSubmit(event));
+el['secret-form'].addEventListener('submit', (event) => void handleLookupSubmit(event));
+
+document.querySelectorAll('.sort-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const field = btn.dataset.sort;
+    if (field === sortField) {
+      sortOrder = sortOrder === 'asc' ? 'desc' : 'asc';
+    } else {
+      sortField = field;
+      sortOrder = 'desc';
+    }
+    updateSortIndicators();
+    void loadLists(0);
+  });
+});
+
+el['check-all-lists'].addEventListener('change', () => {
+  const checkAll = el['check-all-lists'];
+  for (const id of currentPageIds) {
+    if (checkAll.checked) selectedIds.add(id);
+    else selectedIds.delete(id);
+  }
+  document.querySelectorAll('.list-checkbox').forEach((box) => {
+    box.checked = checkAll.checked;
+  });
+  updateBulkBar();
+});
+
+el['btn-clear-selection'].addEventListener('click', () => {
+  selectedIds.clear();
+  document.querySelectorAll('.list-checkbox').forEach((box) => {
+    box.checked = false;
+  });
+  updateBulkBar();
+});
+
+el['btn-delete-selected'].addEventListener('click', openDeleteConfirm);
+el['btn-cancel-delete'].addEventListener('click', closeDeleteConfirm);
+el['btn-confirm-delete'].addEventListener('click', () => void confirmDeleteSelected());
+el['confirm-overlay'].addEventListener('click', (event) => {
+  if (event.target === el['confirm-overlay']) closeDeleteConfirm();
+});
 
 void init();

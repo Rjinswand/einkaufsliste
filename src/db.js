@@ -119,9 +119,9 @@ export function createListStore(dbPath = './data/einkaufsliste.sqlite') {
       SUM(CASE WHEN updated_at < ? THEN 1 ELSE 0 END) AS inactive_30d
     FROM lists
   `);
-  const stmtListForAdmin = db.prepare(`
+  const stmtGetListMetaForAdmin = db.prepare(`
     SELECT id, version, size_bytes, created_at, updated_at
-    FROM lists ORDER BY updated_at DESC, id ASC LIMIT ? OFFSET ?
+    FROM lists WHERE id = ?
   `);
   const stmtCountLists = db.prepare('SELECT COUNT(*) AS total FROM lists');
   const stmtPageCount = db.prepare('PRAGMA page_count');
@@ -309,15 +309,32 @@ export function createListStore(dbPath = './data/einkaufsliste.sqlite') {
       };
     },
 
-    listListsForAdmin({ limit = 100, offset = 0 } = {}) {
+    listListsForAdmin({ limit = 100, offset = 0, sort = 'updatedAt', order = 'desc' } = {}) {
       const safeLimit = Math.max(1, Math.min(500, Math.floor(limit) || 100));
       const safeOffset = Math.max(0, Math.floor(offset) || 0);
-      const rows = stmtListForAdmin.all(safeLimit, safeOffset);
+      // Whitelisted column/direction only – safe to interpolate into ORDER BY.
+      const sortColumns = {
+        id: 'id',
+        version: 'version',
+        sizeBytes: 'size_bytes',
+        createdAt: 'created_at',
+        updatedAt: 'updated_at',
+      };
+      const column = sortColumns[sort] || sortColumns.updatedAt;
+      const direction = order === 'asc' ? 'ASC' : 'DESC';
+      const sortBy = Object.keys(sortColumns).find((k) => sortColumns[k] === column);
+      const stmt = db.prepare(`
+        SELECT id, version, size_bytes, created_at, updated_at
+        FROM lists ORDER BY ${column} ${direction}, id ASC LIMIT ? OFFSET ?
+      `);
+      const rows = stmt.all(safeLimit, safeOffset);
       const total = stmtCountLists.get()?.total ?? 0;
       return {
         total: Number(total),
         limit: safeLimit,
         offset: safeOffset,
+        sortBy,
+        order: direction === 'ASC' ? 'asc' : 'desc',
         lists: rows.map((row) => ({
           id: row.id,
           version: row.version,
@@ -325,6 +342,18 @@ export function createListStore(dbPath = './data/einkaufsliste.sqlite') {
           createdAt: row.created_at,
           updatedAt: row.updated_at,
         })),
+      };
+    },
+
+    getListMetaForAdmin(id) {
+      const row = stmtGetListMetaForAdmin.get(id);
+      if (!row) return null;
+      return {
+        id: row.id,
+        version: row.version,
+        sizeBytes: row.size_bytes,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
       };
     },
 

@@ -250,6 +250,111 @@ describe('admin area (initial credentials, setup, sessions, stats)', () => {
     assert.equal(newLogin.status, 200);
   });
 
+  it('sorts the list overview by every field, serves metadata by id, and bulk-deletes lists', async () => {
+    async function createTestList(title, filler) {
+      const creds = generateListCredentials();
+      const secrets = await deriveSecrets(creds.masterKey);
+      const doc = {
+        schema: 2,
+        kind: 'shopping',
+        title,
+        customCategories: [],
+        items: [{ id: 'i1', name: filler, qty: '', category: 'other', note: '', checked: false, priority: null, sortOrder: 1, createdAt: 1, updatedAt: 1, deletedAt: null }],
+      };
+      const blob = await encryptListPayload(secrets.encKey, creds.listId, doc);
+      const res = await fetch(`${baseUrl}/api/lists`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${secrets.authToken}` },
+        body: JSON.stringify({ id: creds.listId, ...blob }),
+      });
+      assert.equal(res.status, 201);
+      return { ...creds, ...secrets, doc };
+    }
+
+    const a = await createTestList('SortA', 'x');
+    const b = await createTestList('SortB', 'y'.repeat(400));
+
+    // Bump B to version 2 so version sorting is deterministic.
+    const bDocV2 = { ...b.doc, items: b.doc.items.map((i) => ({ ...i, name: `${i.name}!` })) };
+    const bBlob2 = await encryptListPayload(b.encKey, b.listId, bDocV2);
+    const putRes = await fetch(`${baseUrl}/api/lists/${b.listId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${b.authToken}` },
+      body: JSON.stringify({ expectedVersion: 1, ...bBlob2 }),
+    });
+    assert.equal(putRes.status, 200);
+
+    async function adminListIds(query) {
+      const res = await adminReq(`/api/admin/lists?${query}`, { cookie: fullCookie });
+      assert.equal(res.status, 200);
+      return res.data.lists.map((l) => l.id);
+    }
+    const pairOrder = (ids) => ids.filter((id) => id === a.listId || id === b.listId);
+
+    // sizeBytes: B (400-char filler + update) is larger than A.
+    assert.deepEqual(pairOrder(await adminListIds('sort=sizeBytes&order=asc')), [a.listId, b.listId]);
+    assert.deepEqual(pairOrder(await adminListIds('sort=sizeBytes&order=desc')), [b.listId, a.listId]);
+    // version: B is v2, A is v1.
+    assert.deepEqual(pairOrder(await adminListIds('sort=version&order=asc')), [a.listId, b.listId]);
+    assert.deepEqual(pairOrder(await adminListIds('sort=version&order=desc')), [b.listId, a.listId]);
+    // id: lexicographic.
+    assert.deepEqual(
+      pairOrder(await adminListIds('sort=id&order=asc')),
+      [a.listId, b.listId].sort()
+    );
+    // createdAt: A was created before B.
+    assert.deepEqual(pairOrder(await adminListIds('sort=createdAt&order=asc')), [a.listId, b.listId]);
+    // Unknown sort/order fall back to the default (updatedAt desc) with HTTP 200.
+    const fallback = await adminReq('/api/admin/lists?sort=evil&order=sideways', { cookie: fullCookie });
+    assert.equal(fallback.status, 200);
+    assert.equal(fallback.data.sortBy, 'updatedAt');
+    assert.equal(fallback.data.order, 'desc');
+
+    // Metadata endpoint.
+    const meta = await adminReq(`/api/admin/lists/${a.listId}`, { cookie: fullCookie });
+    assert.equal(meta.status, 200);
+    assert.equal(meta.data.id, a.listId);
+    assert.equal(meta.data.version, 1);
+    assert.ok(!('ciphertext' in meta.data));
+    assert.ok(!('authHash' in meta.data));
+    assert.equal((await adminReq(`/api/admin/lists/${'unknownlistid00000'}`, { cookie: fullCookie })).status, 404);
+    assert.equal((await adminReq(`/api/admin/lists/${b.listId}`)).status, 401);
+
+    // Bulk delete: validation first.
+    assert.equal(
+      (await adminReq('/api/admin/lists/delete', { method: 'POST', body: { ids: 'nope' }, cookie: fullCookie })).status,
+      400
+    );
+    assert.equal(
+      (await adminReq('/api/admin/lists/delete', { method: 'POST', body: { ids: ['short'] }, cookie: fullCookie })).status,
+      400
+    );
+    assert.equal(
+      (await adminReq('/api/admin/lists/delete', { method: 'POST', body: { ids: [a.listId] }, cookie: fullCookie, omitAdminHeader: true })).status,
+      403
+    );
+    assert.equal((await adminReq(`/api/admin/lists/${a.listId}`, { cookie: fullCookie })).status, 200);
+
+    const unknownId = 'unknownlistid00000';
+    const del = await adminReq('/api/admin/lists/delete', {
+      method: 'POST',
+      body: { ids: [a.listId, unknownId, a.listId] },
+      cookie: fullCookie,
+    });
+    assert.equal(del.status, 200);
+    assert.deepEqual(del.data.deleted, [a.listId]);
+    assert.deepEqual(del.data.missing, [unknownId]);
+    assert.equal((await adminReq(`/api/admin/lists/${a.listId}`, { cookie: fullCookie })).status, 404);
+
+    const delB = await adminReq('/api/admin/lists/delete', {
+      method: 'POST',
+      body: { ids: [b.listId] },
+      cookie: fullCookie,
+    });
+    assert.equal(delB.status, 200);
+    assert.deepEqual(delB.data.deleted, [b.listId]);
+  });
+
   it('logout ends the session', async () => {
     const res = await adminReq('/api/admin/logout', { method: 'POST', cookie: fullCookie });
     assert.equal(res.status, 204);

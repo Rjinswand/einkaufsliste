@@ -744,7 +744,67 @@ export function createAppServer({
       if (!session) return;
       const limit = Number.parseInt(url.searchParams.get('limit') || '100', 10);
       const offset = Number.parseInt(url.searchParams.get('offset') || '0', 10);
-      sendJson(res, 200, store.listListsForAdmin({ limit, offset }));
+      const sort = url.searchParams.get('sort') || 'updatedAt';
+      const order = url.searchParams.get('order') || 'desc';
+      sendJson(res, 200, store.listListsForAdmin({ limit, offset, sort, order }));
+      return;
+    }
+
+    if (pathname === '/api/admin/lists/delete' && req.method === 'POST') {
+      if (!hasAdminRequestHeader(req)) {
+        sendJson(res, 403, { error: 'Ungültige Anfrage.' });
+        return;
+      }
+      const session = requireFullAdminSession(req, res);
+      if (!session) return;
+
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (err) {
+        sendJson(res, err.statusCode || 400, { error: err.message });
+        return;
+      }
+      const ids = body.ids;
+      if (
+        !Array.isArray(ids) ||
+        ids.length < 1 ||
+        ids.length > 500 ||
+        ids.some((id) => typeof id !== 'string' || !/^[A-Za-z0-9_-]{16,64}$/.test(id))
+      ) {
+        sendJson(res, 400, { error: 'ids muss eine Liste von 1 bis 500 gültigen Listen-IDs sein.' });
+        return;
+      }
+
+      const deleted = [];
+      const missing = [];
+      for (const id of [...new Set(ids)]) {
+        if (store.deleteList(id)) {
+          deleted.push(id);
+          broadcast(id, 'deleted', { deleted: true });
+        } else {
+          missing.push(id);
+        }
+      }
+      sendJson(res, 200, { deleted, missing, deletedCount: deleted.length });
+      return;
+    }
+
+    const adminListMetaMatch = /^\/api\/admin\/lists\/([^/]+)$/.exec(pathname);
+    if (adminListMetaMatch && req.method === 'GET') {
+      const session = requireFullAdminSession(req, res);
+      if (!session) return;
+      const listId = adminListMetaMatch[1];
+      if (!/^[A-Za-z0-9_-]{16,64}$/.test(listId)) {
+        sendJson(res, 404, { error: 'Liste nicht gefunden.' });
+        return;
+      }
+      const meta = store.getListMetaForAdmin(listId);
+      if (!meta) {
+        sendJson(res, 404, { error: 'Liste nicht gefunden.' });
+        return;
+      }
+      sendJson(res, 200, meta);
       return;
     }
 
