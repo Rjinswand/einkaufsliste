@@ -1482,6 +1482,16 @@ body.has-selection .toast {
   gap: 0.55rem;
 }
 
+.backup-toggle {
+  align-self: flex-start;
+}
+
+.backup-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
 /* Modals */
 .modal {
   border: 1px solid var(--border);

@@ -106,6 +106,8 @@ const el = {
   btnDrawerListCats: document.getElementById('btn-drawer-list-cats'),
   btnDrawerShareMulti: document.getElementById('btn-drawer-share-multi'),
   btnInstallPwa: document.getElementById('btn-install-pwa'),
+  btnToggleBackup: document.getElementById('btn-toggle-backup'),
+  backupSection: document.getElementById('backup-section'),
   btnBackupDownload: document.getElementById('btn-backup-download'),
   btnBackupImport: document.getElementById('btn-backup-import'),
   backupImportFile: document.getElementById('backup-import-file'),
@@ -2208,8 +2210,7 @@ function handleBackupDownload() {
   }
   downloadJsonFile(`einkaufsliste-backup-${new Date().toISOString().slice(0, 10)}.json`, backup);
   setBackupStatus(
-    `${backup.lists.length === 1 ? '1 Liste' : `${backup.lists.length} Listen`} im Backup gespeichert. ` +
-      'Datei sicher aufbewahren – sie enthält alle Master-Keys!'
+    `${backup.lists.length === 1 ? '1 Liste' : `${backup.lists.length} Listen`} im Backup gespeichert.`
   );
 }
 
@@ -2224,8 +2225,7 @@ function handlePlaintextExport() {
   const data = buildPlaintextExport(entries);
   downloadJsonFile(`einkaufsliste-export-${new Date().toISOString().slice(0, 10)}.json`, data);
   setBackupStatus(
-    `${entries.length === 1 ? '1 Liste' : `${entries.length} Listen`} als Klartext exportiert. ` +
-      'Achtung: Die Datei ist unverschlüsselt!'
+    `${entries.length === 1 ? '1 Liste' : `${entries.length} Listen`} als Klartext exportiert.`
   );
 }
 
@@ -3396,6 +3396,11 @@ function wireEvents() {
     el.btnInstallPwa.classList.add('hidden');
   });
 
+  el.btnToggleBackup?.addEventListener('click', () => {
+    if (!el.backupSection) return;
+    const nowHidden = el.backupSection.classList.toggle('hidden');
+    el.btnToggleBackup.setAttribute('aria-expanded', String(!nowHidden));
+  });
   el.btnBackupDownload?.addEventListener('click', handleBackupDownload);
   el.btnPlaintextExport?.addEventListener('click', handlePlaintextExport);
   el.btnBackupImport?.addEventListener('click', () => el.backupImportFile?.click());
