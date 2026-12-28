@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Admin – Listen (E2EE)</title>
+    <link rel="stylesheet" href="./admin.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <span class="topbar-title">🔒 Listen · Admin</span>
+        <span id="topbar-user" class="topbar-user hidden"></span>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- Login -->
+      <section id="login-view" class="card hidden">
+        <h1>Admin-Anmeldung</h1>
+        <div id="setup-hint" class="notice hidden">
+          <strong>Erstkonfiguration:</strong> Es ist noch kein Admin-Benutzer in der
+          Datenbank gespeichert. Die initialen Zugangsdaten wurden beim Start des
+          Server-Prozesses auf der Konsole ausgegeben. Melde dich damit an und vergebe
+          anschließend dein eigenes Passwort.
+        </div>
+        <form id="login-form" autocomplete="off">
+          <label class="field">
+            <span>Benutzername</span>
+            <input type="text" id="login-username" autocomplete="username" required />
+          </label>
+          <label class="field">
+            <span>Passwort</span>
+            <input type="password" id="login-password" autocomplete="current-password" required />
+          </label>
+          <p id="login-error" class="error hidden" role="alert"></p>
+          <button type="submit" class="btn btn-primary">Anmelden</button>
+        </form>
+      </section>
+
+      <!-- First login: set own password -->
+      <section id="setup-view" class="card hidden">
+        <h1>Eigenes Passwort vergeben</h1>
+        <p>
+          Du bist mit den initialen Zugangsdaten angemeldet. Lege jetzt dein eigenes
+          Passwort fest (mindestens 12 Zeichen). Erst danach wird der Admin-Benutzer
+          in der Datenbank gespeichert.
+        </p>
+        <form id="setup-form" autocomplete="off">
+          <label class="field">
+            <span>Benutzername</span>
+            <input type="text" id="setup-username" autocomplete="username" readonly />
+          </label>
+          <label class="field">
+            <span>Neues Passwort</span>
+            <input type="password" id="setup-password" autocomplete="new-password" required />
+          </label>
+          <label class="field">
+            <span>Passwort wiederholen</span>
+            <input type="password" id="setup-password-confirm" autocomplete="new-password" required />
+          </label>
+          <p id="setup-error" class="error hidden" role="alert"></p>
+          <button type="submit" class="btn btn-primary">Passwort speichern und anmelden</button>
+        </form>
+      </section>
+
+      <!-- Dashboard -->
+      <section id="dashboard-view" class="hidden">
+        <div class="dashboard-head">
+          <div>
+            <h1>Übersicht</h1>
+            <p class="muted">Statistiken und alle Listen auf diesem Server (Metadaten, keine Inhalte).</p>
+          </div>
+          <div class="head-actions">
+            <button type="button" id="btn-toggle-change-password" class="btn btn-secondary">Passwort wechseln</button>
+            <button type="button" id="btn-logout" class="btn btn-secondary">Abmelden</button>
+          </div>
+        </div>
+
+        <form id="change-password-form" class="card hidden" autocomplete="off">
+          <h2>Passwort wechseln</h2>
+          <label class="field">
+            <span>Aktuelles Passwort</span>
+            <input type="password" id="current-password" autocomplete="current-password" required />
+          </label>
+          <label class="field">
+            <span>Neues Passwort (mind. 12 Zeichen)</span>
+            <input type="password" id="new-password" autocomplete="new-password" required />
+          </label>
+          <label class="field">
+            <span>Neues Passwort wiederholen</span>
+            <input type="password" id="new-password-confirm" autocomplete="new-password" required />
+          </label>
+          <p id="change-password-error" class="error hidden" role="alert"></p>
+          <p id="change-password-success" class="success hidden" role="status"></p>
+          <button type="submit" class="btn btn-primary">Passwort speichern</button>
+        </form>
+
+        <h2>Statistiken</h2>
+        <p id="stats-error" class="error hidden" role="alert"></p>
+        <div id="stats-grid" class="stats-grid"></div>
+
+        <h2>Listen <span id="lists-total" class="muted"></span></h2>
+        <p id="lists-error" class="error hidden" role="alert"></p>
+        <div class="table-wrap">
+          <table class="lists-table">
+            <thead>
+              <tr>
+                <th>Listen-ID</th>
+                <th>Version</th>
+                <th>Größe</th>
+                <th>Erstellt</th>
+                <th>Zuletzt geändert</th>
+                <th>Aktion</th>
+              </tr>
+            </thead>
+            <tbody id="lists-body"></tbody>
+          </table>
+        </div>
+        <div class="pagination">
+          <button type="button" id="btn-prev-page" class="btn btn-secondary btn-sm">← Zurück</button>
+          <span id="page-info" class="muted"></span>
+          <button type="button" id="btn-next-page" class="btn btn-secondary btn-sm">Weiter →</button>
+        </div>
+
+        <section id="content-view" class="card hidden">
+          <h2>Listeninhalt</h2>
+          <p id="content-list-meta" class="muted"></p>
+          <form id="secret-form" autocomplete="off" class="secret-form">
+            <label class="field secret-field">
+              <span>Secret (Master-Key) dieser Liste</span>
+              <input
+                type="text"
+                id="secret-input"
+                autocomplete="off"
+                placeholder="Master-Key oder kompletter Share-Link eingeben …"
+              />
+            </label>
+            <button type="submit" class="btn btn-primary">Entschlüsseln &amp; anzeigen</button>
+          </form>
+          <p class="hint">
+            Eingegeben wird der Schlüssel (43 Zeichen) oder ein vollständiger
+            Share-Link der gewählten Liste. Die Entschlüsselung erfolgt nur lokal
+            in diesem Browser.
+          </p>
+          <p id="content-error" class="error hidden" role="alert"></p>
+          <div id="content-result"></div>
+        </section>
+      </section>
+    </main>
+
+    <script type="module" src="./js/admin.js"></script>
+  </body>
+</html>

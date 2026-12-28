@@ -1,6 +1,14 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import {
+  createHash,
+  randomBytes,
+  scrypt,
+  scryptSync,
+  timingSafeEqual,
+} from 'node:crypto';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createListStore } from './db.js';
 import {
@@ -16,6 +24,75 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DEFAULT_PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
+
+// --- Admin (single user, see /admin.html) -----------------------------------
+const ADMIN_USERNAME = 'admin';
+const ADMIN_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const ADMIN_SETUP_TTL_MS = 10 * 60 * 1000;
+const ADMIN_MIN_PASSWORD_LENGTH = 12;
+const ADMIN_LOGIN_MAX_FAILURES = 10;
+const ADMIN_LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1, keylen: 64, saltBytes: 16 };
+const scryptAsync = promisify(scrypt);
+
+function formatPasswordHash(salt, derivedKey) {
+  const { N, r, p } = SCRYPT_PARAMS;
+  return ['scrypt', N, r, p, salt.toString('base64'), derivedKey.toString('base64')].join('$');
+}
+
+async function hashAdminPassword(password) {
+  const salt = randomBytes(SCRYPT_PARAMS.saltBytes);
+  const derivedKey = await scryptAsync(password, salt, SCRYPT_PARAMS.keylen, {
+    N: SCRYPT_PARAMS.N,
+    r: SCRYPT_PARAMS.r,
+    p: SCRYPT_PARAMS.p,
+  });
+  return formatPasswordHash(salt, derivedKey);
+}
+
+async function verifyAdminPassword(password, storedHash) {
+  try {
+    const parts = String(storedHash || '').split('$');
+    if (parts.length !== 6 || parts[0] !== 'scrypt') return false;
+    const N = Number.parseInt(parts[1], 10);
+    const r = Number.parseInt(parts[2], 10);
+    const p = Number.parseInt(parts[3], 10);
+    // Bound parameters from the stored string to avoid abuse via crafted rows.
+    if (!Number.isInteger(N) || N < 2 || N > 2 ** 20 || (N & (N - 1)) !== 0) return false;
+    if (!Number.isInteger(r) || r < 1 || r > 32) return false;
+    if (!Number.isInteger(p) || p < 1 || p > 8) return false;
+    const salt = Buffer.from(parts[4], 'base64');
+    const expected = Buffer.from(parts[5], 'base64');
+    if (salt.length === 0 || expected.length === 0 || expected.length > 128) return false;
+    const derivedKey = await scryptAsync(password, salt, expected.length, { N, r, p });
+    return derivedKey.length === expected.length && timingSafeEqual(derivedKey, expected);
+  } catch {
+    return false;
+  }
+}
+
+// Verified against for unknown usernames so response timing does not leak
+// whether an account exists.
+const DUMMY_PASSWORD_HASH = formatPasswordHash(
+  randomBytes(SCRYPT_PARAMS.saltBytes),
+  scryptSync('dummy-password-for-timing', randomBytes(SCRYPT_PARAMS.saltBytes), SCRYPT_PARAMS.keylen, {
+    N: SCRYPT_PARAMS.N,
+    r: SCRYPT_PARAMS.r,
+    p: SCRYPT_PARAMS.p,
+  })
+);
+
+function sha256Hex(value) {
+  return createHash('sha256').update(String(value)).digest('hex');
+}
+
+// Constant-time comparison that also works for different-length inputs.
+function timingSafeStringEqual(a, b) {
+  return timingSafeEqual(
+    createHash('sha256').update(String(a)).digest(),
+    createHash('sha256').update(String(b)).digest()
+  );
+}
 
 const MIME_TYPES = new Map([
   ['.html', 'text/html; charset=utf-8'],
@@ -258,6 +335,7 @@ function serveStaticFile(req, res, publicDir, pathname) {
 export function createAppServer({
   dbPath = process.env.DB_PATH || './data/einkaufsliste.sqlite',
   publicDir = DEFAULT_PUBLIC_DIR,
+  initialAdminPassword = null,
   rateLimitMax = Number.parseInt(process.env.RATE_LIMIT_MAX || '180', 10),
   rateLimitWindowMs = Number.parseInt(process.env.RATE_LIMIT_WINDOW_MS || '60000', 10),
   retentionDays = Number.parseInt(process.env.RETENTION_DAYS || '0', 10),
@@ -265,6 +343,25 @@ export function createAppServer({
   heartbeatMs = 25_000,
 } = {}) {
   const store = createListStore(dbPath);
+  store.pruneExpiredAdminSessions();
+
+  // While no admin user exists in the DB, a one-time password is held in
+  // memory only (printed to the console on process start). It is used for
+  // the very first login, where the user sets their own password – only
+  // then is the DB entry created. Restarting before that just generates a
+  // fresh one-time password.
+  let initialAdmin = null;
+  if (!store.getAdminUser()) {
+    initialAdmin = {
+      username: ADMIN_USERNAME,
+      password:
+        initialAdminPassword ||
+        process.env.ADMIN_INITIAL_PASSWORD ||
+        randomBytes(18).toString('base64url'),
+    };
+  }
+  const getInitialAdminCredentials = () => (store.getAdminUser() ? null : initialAdmin);
+
   const rateLimiter = createRateLimiter({ maxRequests: rateLimitMax, windowMs: rateLimitWindowMs });
   const subscribers = new Map(); // Map<listId, Set<ServerResponse>>
 
@@ -315,6 +412,343 @@ export function createAppServer({
       return null;
     }
     return row;
+  }
+
+  // --- Admin API (cookie sessions, see handleAdminApi below) -------------
+  const adminLoginAttempts = new Map(); // ip -> { count, resetAt }
+
+  function adminLoginRetryAfterSec(ip) {
+    const entry = adminLoginAttempts.get(ip);
+    if (!entry) return 0;
+    if (Date.now() > entry.resetAt) {
+      adminLoginAttempts.delete(ip);
+      return 0;
+    }
+    return entry.count >= ADMIN_LOGIN_MAX_FAILURES
+      ? Math.max(1, Math.ceil((entry.resetAt - Date.now()) / 1000))
+      : 0;
+  }
+
+  function recordFailedAdminLogin(ip) {
+    const now = Date.now();
+    const entry = adminLoginAttempts.get(ip);
+    if (!entry || now > entry.resetAt) {
+      adminLoginAttempts.set(ip, { count: 1, resetAt: now + ADMIN_LOGIN_WINDOW_MS });
+    } else {
+      entry.count += 1;
+    }
+  }
+
+  function parseCookies(req) {
+    const cookies = new Map();
+    const header = String(req.headers.cookie || '');
+    for (const part of header.split(';')) {
+      const eq = part.indexOf('=');
+      if (eq === -1) continue;
+      const name = part.slice(0, eq).trim();
+      if (name) cookies.set(name, part.slice(eq + 1).trim());
+    }
+    return cookies;
+  }
+
+  function isSecureAdminRequest(req) {
+    return (
+      trustProxy &&
+      String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase() === 'https'
+    );
+  }
+
+  function setAdminSessionCookie(req, res, token, ttlMs) {
+    // Path=/ (not /api/admin) so the cookie is also sent when the app is
+    // served under a subpath behind a reverse proxy (e.g. /listen/api/...).
+    const parts = [
+      `admin_session=${token}`,
+      'HttpOnly',
+      'Path=/',
+      'SameSite=Strict',
+      `Max-Age=${Math.floor(ttlMs / 1000)}`,
+    ];
+    if (isSecureAdminRequest(req)) parts.push('Secure');
+    res.setHeader('Set-Cookie', parts.join('; '));
+  }
+
+  function clearAdminSessionCookie(res) {
+    res.setHeader(
+      'Set-Cookie',
+      'admin_session=; HttpOnly; Path=/; SameSite=Strict; Max-Age=0'
+    );
+  }
+
+  function startAdminSession(req, res, { userId, username, scope, ttlMs }) {
+    const token = randomBytes(32).toString('base64url');
+    store.createAdminSession({
+      tokenHash: sha256Hex(token),
+      userId,
+      username,
+      scope,
+      expiresAt: Date.now() + ttlMs,
+    });
+    setAdminSessionCookie(req, res, token, ttlMs);
+  }
+
+  function getAdminSession(req, requiredScope = null) {
+    const token = parseCookies(req).get('admin_session');
+    if (!token) return null;
+    const row = store.getAdminSession(sha256Hex(token));
+    if (!row) return null;
+    if (row.expiresAt <= Date.now()) {
+      store.deleteAdminSession(row.tokenHash);
+      return null;
+    }
+    if (requiredScope && row.scope !== requiredScope) return null;
+    return { ...row, token };
+  }
+
+  function requireFullAdminSession(req, res) {
+    const session = getAdminSession(req, 'full');
+    if (!session) {
+      sendJson(res, 401, { error: 'Nicht angemeldet.' });
+      return null;
+    }
+    return session;
+  }
+
+  function hasAdminRequestHeader(req) {
+    return req.headers['x-admin-request'] === '1';
+  }
+
+  async function handleAdminApi(req, res, pathname, url) {
+    if (pathname === '/api/admin/status' && req.method === 'GET') {
+      const anySession = getAdminSession(req);
+      const fullSession = getAdminSession(req, 'full');
+      sendJson(res, 200, {
+        needsSetup: !store.getAdminUser(),
+        authenticated: Boolean(fullSession),
+        setupPending: Boolean(anySession && anySession.scope === 'setup'),
+        setupUsername: anySession?.scope === 'setup' ? anySession.username : null,
+        username: fullSession?.username ?? null,
+      });
+      return;
+    }
+
+    if (pathname === '/api/admin/login' && req.method === 'POST') {
+      const ip = getClientIp(req, trustProxy);
+      const retryAfterSec = adminLoginRetryAfterSec(ip);
+      if (retryAfterSec > 0) {
+        sendJson(
+          res,
+          429,
+          { error: 'Zu viele fehlgeschlagene Login-Versuche. Bitte später erneut versuchen.' },
+          { 'Retry-After': String(retryAfterSec) }
+        );
+        return;
+      }
+
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (err) {
+        sendJson(res, err.statusCode || 400, { error: err.message });
+        return;
+      }
+      const username = typeof body.username === 'string' ? body.username.trim() : '';
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (!username || !password || username.length > 100 || password.length > 500) {
+        sendJson(res, 400, { error: 'Benutzername und Passwort erforderlich.' });
+        return;
+      }
+
+      const user = store.getAdminUserByUsername(username);
+      if (!user) {
+        // First-ever login with the one-time credentials from the console:
+        // issue a short-lived setup session; the DB user is only created
+        // when the password is set in the next step.
+        if (
+          initialAdmin &&
+          !store.getAdminUser() &&
+          username === initialAdmin.username &&
+          timingSafeStringEqual(password, initialAdmin.password)
+        ) {
+          adminLoginAttempts.delete(ip);
+          startAdminSession(req, res, {
+            userId: null,
+            username: initialAdmin.username,
+            scope: 'setup',
+            ttlMs: ADMIN_SETUP_TTL_MS,
+          });
+          sendJson(res, 200, { needsPasswordSetup: true, username: initialAdmin.username });
+          return;
+        }
+        await verifyAdminPassword(password, DUMMY_PASSWORD_HASH);
+        recordFailedAdminLogin(ip);
+        sendJson(res, 401, { error: 'Ungültige Zugangsdaten.' });
+        return;
+      }
+
+      const passwordOk = await verifyAdminPassword(password, user.passwordHash);
+      if (!passwordOk) {
+        recordFailedAdminLogin(ip);
+        sendJson(res, 401, { error: 'Ungültige Zugangsdaten.' });
+        return;
+      }
+
+      adminLoginAttempts.delete(ip);
+      startAdminSession(req, res, {
+        userId: user.id,
+        username: user.username,
+        scope: 'full',
+        ttlMs: ADMIN_SESSION_TTL_MS,
+      });
+      sendJson(res, 200, { authenticated: true, username: user.username });
+      return;
+    }
+
+    if (pathname === '/api/admin/set-password' && req.method === 'POST') {
+      if (!hasAdminRequestHeader(req)) {
+        sendJson(res, 403, { error: 'Ungültige Anfrage.' });
+        return;
+      }
+      const session = getAdminSession(req, 'setup');
+      if (!session) {
+        sendJson(
+          res,
+          401,
+          { error: 'Setup-Sitzung fehlt oder ist abgelaufen. Bitte erneut mit den initialen Zugangsdaten anmelden.' }
+        );
+        return;
+      }
+
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (err) {
+        sendJson(res, err.statusCode || 400, { error: err.message });
+        return;
+      }
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (password.length < ADMIN_MIN_PASSWORD_LENGTH) {
+        sendJson(res, 400, {
+          error: `Das Passwort muss mindestens ${ADMIN_MIN_PASSWORD_LENGTH} Zeichen lang sein.`,
+        });
+        return;
+      }
+      if (store.getAdminUser()) {
+        sendJson(res, 409, { error: 'Admin-Benutzer existiert bereits.' });
+        return;
+      }
+
+      const passwordHash = await hashAdminPassword(password);
+      const created = store.createAdminUser({
+        username: session.username || ADMIN_USERNAME,
+        passwordHash,
+      });
+      if (!created) {
+        sendJson(res, 409, { error: 'Admin-Benutzer existiert bereits.' });
+        return;
+      }
+
+      // DB entry now exists: the one-time credentials are void. Replace the
+      // setup session with a full session.
+      initialAdmin = null;
+      store.deleteAdminSession(session.tokenHash);
+      startAdminSession(req, res, {
+        userId: created.id,
+        username: created.username,
+        scope: 'full',
+        ttlMs: ADMIN_SESSION_TTL_MS,
+      });
+      sendJson(res, 200, { authenticated: true, username: created.username });
+      return;
+    }
+
+    if (pathname === '/api/admin/logout' && req.method === 'POST') {
+      if (!hasAdminRequestHeader(req)) {
+        sendJson(res, 403, { error: 'Ungültige Anfrage.' });
+        return;
+      }
+      const session = getAdminSession(req);
+      if (session) store.deleteAdminSession(session.tokenHash);
+      clearAdminSessionCookie(res);
+      sendNoContent(res, 204);
+      return;
+    }
+
+    if (pathname === '/api/admin/change-password' && req.method === 'POST') {
+      if (!hasAdminRequestHeader(req)) {
+        sendJson(res, 403, { error: 'Ungültige Anfrage.' });
+        return;
+      }
+      const session = requireFullAdminSession(req, res);
+      if (!session) return;
+
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (err) {
+        sendJson(res, err.statusCode || 400, { error: err.message });
+        return;
+      }
+      const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
+      const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+      if (!currentPassword) {
+        sendJson(res, 400, { error: 'Aktuelles Passwort erforderlich.' });
+        return;
+      }
+      if (newPassword.length < ADMIN_MIN_PASSWORD_LENGTH) {
+        sendJson(res, 400, {
+          error: `Das neue Passwort muss mindestens ${ADMIN_MIN_PASSWORD_LENGTH} Zeichen lang sein.`,
+        });
+        return;
+      }
+
+      const user = store.getAdminUser();
+      if (!user || user.id !== session.userId) {
+        sendJson(res, 401, { error: 'Nicht angemeldet.' });
+        return;
+      }
+      if (!(await verifyAdminPassword(currentPassword, user.passwordHash))) {
+        sendJson(res, 401, { error: 'Aktuelles Passwort ist falsch.' });
+        return;
+      }
+      if (newPassword === currentPassword) {
+        sendJson(res, 400, {
+          error: 'Das neue Passwort muss sich vom aktuellen Passwort unterscheiden.',
+        });
+        return;
+      }
+
+      const passwordHash = await hashAdminPassword(newPassword);
+      store.updateAdminPassword(user.id, passwordHash);
+      // Keep only the current session; all other sessions are invalidated.
+      store.deleteOtherAdminSessions(user.id, session.tokenHash);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (pathname === '/api/admin/me' && req.method === 'GET') {
+      const session = requireFullAdminSession(req, res);
+      if (!session) return;
+      sendJson(res, 200, { username: session.username });
+      return;
+    }
+
+    if (pathname === '/api/admin/stats' && req.method === 'GET') {
+      const session = requireFullAdminSession(req, res);
+      if (!session) return;
+      sendJson(res, 200, store.getAdminStats());
+      return;
+    }
+
+    if (pathname === '/api/admin/lists' && req.method === 'GET') {
+      const session = requireFullAdminSession(req, res);
+      if (!session) return;
+      const limit = Number.parseInt(url.searchParams.get('limit') || '100', 10);
+      const offset = Number.parseInt(url.searchParams.get('offset') || '0', 10);
+      sendJson(res, 200, store.listListsForAdmin({ limit, offset }));
+      return;
+    }
+
+    sendJson(res, 404, { error: 'Admin-Endpunkt nicht gefunden.' });
   }
 
   async function handleApi(req, res, pathname) {
@@ -569,6 +1003,17 @@ export function createAppServer({
       return;
     }
 
+    if (url.pathname.startsWith('/api/admin/')) {
+      handleAdminApi(req, res, url.pathname, url).catch(() => {
+        if (!res.headersSent) {
+          sendJson(res, 500, { error: 'Interner Serverfehler.' });
+        } else {
+          res.end();
+        }
+      });
+      return;
+    }
+
     if (url.pathname.startsWith('/api/')) {
       handleApi(req, res, url.pathname).catch(() => {
         if (!res.headersSent) {
@@ -603,7 +1048,7 @@ export function createAppServer({
     });
   }
 
-  return { server, store, closeAll };
+  return { server, store, closeAll, getInitialAdminCredentials };
 }
 
 const isDirectRun =
@@ -612,10 +1057,18 @@ const isDirectRun =
 if (isDirectRun) {
   const port = Number.parseInt(process.env.PORT || '3000', 10);
   const host = process.env.HOST || '127.0.0.1';
-  const { server, closeAll } = createAppServer();
+  const { server, closeAll, getInitialAdminCredentials } = createAppServer();
 
   server.listen(port, host, () => {
     console.log(`Einkaufsliste E2EE-Server läuft auf http://${host}:${port}`);
+    const initial = getInitialAdminCredentials();
+    if (initial) {
+      console.log('Kein Admin-Benutzer in der Datenbank vorhanden. Erster Login:');
+      console.log(`  Benutzername: ${initial.username}`);
+      console.log(`  Einmal-Passwort: ${initial.password}`);
+      console.log('  Beim ersten Login wirst du aufgefordert, ein eigenes Passwort zu vergeben.');
+      console.log('  (Admin-Oberfläche: admin.html im selben Unterpfad wie die App)');
+    }
   });
 
   const shutdown = () => {

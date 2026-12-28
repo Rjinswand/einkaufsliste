@@ -88,6 +88,7 @@ npm test
 | `RATE_LIMIT_WINDOW_MS` | `60000` | Zeitfenster für Rate-Limiting in ms |
 | `RETENTION_DAYS` | `0` | Optionales Löschen inaktiver Listen nach *N* Tagen (`0` = deaktiviert) |
 | `TRUST_PROXY` | `0` | Auf `1` setzen, wenn ein vertrauenswürdiger Reverse Proxy `X-Forwarded-For` setzt |
+| `ADMIN_INITIAL_PASSWORD` | *(zufällig)* | Optionales Einmal-Passwort für die erste Admin-Anmeldung unter `/admin.html`; wird nur beim Start verwendet, solange kein Admin-Benutzer in der DB existiert (ansonsten wird ein zufälliges generiert und auf der Konsole ausgegeben, und der Benutzer vergibt beim ersten Login sein eigenes Passwort) |
 
 ## Nutzung auf Android & iOS (HTTPS wichtig!)
 

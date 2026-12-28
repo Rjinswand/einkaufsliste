@@ -37,6 +37,15 @@ All Docker files live in the [`docker/`](docker/) directory:
 - Using the PWA on smartphones requires **HTTPS** (secure context for
   Web Crypto/service workers, see [README.md](README.md)).
 
+## Running under a subpath
+
+All frontend paths are relative, so the app also works under a subpath behind
+another reverse proxy (e.g. `https://example.org/listen/`). The terminating
+proxy must strip the subpath prefix before forwarding (standard behaviour,
+e.g. nginx `location /listen/ { proxy_pass http://<upstream>/; }`), so the
+bundled nginx and the app always see root-relative paths (`/`, `/api/...`).
+Share links generated in the UI automatically include the subpath.
+
 ## Quick start (HTTP-only, for local testing/LAN)
 
 From the repo root:

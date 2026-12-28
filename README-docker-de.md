@@ -37,6 +37,17 @@ Alle Docker-Dateien liegen im Ordner [`docker/`](docker/):
 - Für die PWA-Nutzung auf Smartphones ist **HTTPS erforderlich**
   (sicherer Kontext für Web Crypto/Service Worker, siehe [README.md](README.md)).
 
+## Betrieb unter einem Unterpfad
+
+Alle Frontend-Pfade sind relativ, sodass die App auch unter einem Unterpfad
+hinter einem weiteren Reverse Proxy funktioniert (z. B.
+`https://example.org/listen/`). Der terminierende Proxy muss das
+Unterpfad-Präfix vor dem Weiterleiten entfernen (Standardverhalten, z. B.
+nginx `location /listen/ { proxy_pass http://<upstream>/; }`), damit der
+mitgelieferte nginx und die App immer wurzelrelative Pfade sehen (`/`,
+`/api/...`). In der Oberfläche erzeugte Share-Links enthalten den Unterpfad
+automatisch.
+
 ## Schnellstart (HTTP-only, für lokales Testen/LAN)
 
 Aus dem Repo-Root:
