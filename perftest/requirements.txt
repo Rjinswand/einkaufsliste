@@ -1,0 +1,4 @@
+# Python dependencies for perf_test.py
+# (versions are minimums verified against the tester; newer versions work)
+requests>=2.28
+cryptography>=38
