@@ -1,4 +1,4 @@
-const CACHE_NAME = 'einkaufsliste-shell-v20';
+const CACHE_NAME = 'einkaufsliste-shell-v21';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -10,6 +10,7 @@ const APP_SHELL_ASSETS = [
   './icon-512.png',
   './apple-touch-icon.png',
   './js/crypto.js',
+  './js/i18n.js',
   './js/qrcode.js',
   './js/merge.js',
   './js/categories.js',

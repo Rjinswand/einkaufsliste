@@ -52,6 +52,7 @@ export function sortListCategories(categories) {
 const defaultState = () => ({
   activeListId: null,
   theme: 'auto',
+  lang: null,
   listCategories: cloneDefaultListCategories(),
   lists: {},
 });
@@ -89,6 +90,7 @@ function readRawState() {
     return {
       activeListId: typeof parsed.activeListId === 'string' ? parsed.activeListId : null,
       theme: ['auto', 'light', 'dark'].includes(parsed.theme) ? parsed.theme : 'auto',
+      lang: parsed.lang === 'de' || parsed.lang === 'en' ? parsed.lang : null,
       listCategories,
       lists,
     };
@@ -254,6 +256,12 @@ export function setActiveListId(listId) {
 export function setThemePreference(theme) {
   const state = readRawState();
   state.theme = ['auto', 'light', 'dark'].includes(theme) ? theme : 'auto';
+  writeRawState(state);
+}
+
+export function setLanguagePreference(lang) {
+  const state = readRawState();
+  state.lang = lang === 'de' || lang === 'en' ? lang : null;
   writeRawState(state);
 }
 

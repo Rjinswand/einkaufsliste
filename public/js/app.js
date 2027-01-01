@@ -36,6 +36,13 @@ import {
 } from './merge.js';
 import { buildBackup, buildPlaintextExport, parseBackup } from './backup.js';
 import {
+  applyStaticTranslations,
+  detectLanguage,
+  getLanguage,
+  setLanguage,
+  translate as t,
+} from './i18n.js';
+import {
   cloneDefaultListCategories,
   createListCategoryId,
   groupListsByCategory,
@@ -46,6 +53,7 @@ import {
   saveListCategories,
   saveListEntry,
   setActiveListId,
+  setLanguagePreference,
   setThemePreference,
 } from './storage.js';
 import {
@@ -66,9 +74,12 @@ const state = {
   activeListId: null,
   activeCategoryFilter: 'all', // 'all' or item section id
   theme: 'auto',
+  lang: 'de',
   completedExpanded: true,
   syncState: 'idle',
-  syncText: 'Bereit',
+  syncText: '',
+  syncTextKey: 'ready',
+  syncTextParams: null,
   editingItemId: null,
   listMetaMode: 'create', // 'create' | 'rename'
   editingListId: null,
@@ -121,6 +132,7 @@ const el = {
   activeTitle: document.getElementById('active-list-title'),
   syncStatus: document.getElementById('sync-status'),
   syncStatusText: document.getElementById('sync-status-text'),
+  btnLang: document.getElementById('btn-lang'),
   btnTheme: document.getElementById('btn-theme'),
   btnShare: document.getElementById('btn-share'),
   welcomeView: document.getElementById('welcome-view'),
@@ -245,13 +257,110 @@ function getListCategoryMeta(categoryId) {
   return state.listCategories.find((c) => c.id === categoryId) || null;
 }
 
-function setSyncStatus(status, text) {
+function setSyncStatus(status, text, textKey = null, textParams = null) {
   state.syncState = status;
-  state.syncText = text;
+  if (textKey) {
+    state.syncTextKey = textKey;
+    state.syncTextParams = textParams;
+    state.syncText = t(textKey, textParams);
+  } else {
+    state.syncTextKey = null;
+    state.syncTextParams = null;
+    state.syncText = text;
+  }
   el.syncStatus.dataset.state = status;
   const entry = getActiveEntry();
   const listCat = entry ? getListCategoryMeta(entry.listCategoryId) : null;
-  el.syncStatusText.textContent = listCat ? `${listCat.emoji} ${listCat.label} · ${text}` : text;
+  const display = state.syncTextKey ? t(state.syncTextKey, state.syncTextParams) : state.syncText;
+  el.syncStatusText.textContent = listCat ? `${listCat.emoji} ${listCat.label} · ${display}` : display;
+}
+
+function getKindLabel(kind) {
+  return normalizeListKind(kind) === 'todo' ? t('kindTodo') : t('kindShopping');
+}
+
+function getKindItemSingular(kind) {
+  return normalizeListKind(kind) === 'todo' ? t('itemSingularTodo') : t('itemSingularShopping');
+}
+
+function getKindPlaceholder(kind) {
+  return normalizeListKind(kind) === 'todo' ? t('addPlaceholderTodo') : t('addPlaceholderShopping');
+}
+
+function getKindEmptySub(kind) {
+  return normalizeListKind(kind) === 'todo' ? t('emptySubTodo') : t('emptySubShopping');
+}
+
+function getPriorityLabel(priority) {
+  if (priority === 'high') return t('prioHigh');
+  if (priority === 'medium') return t('prioMedium');
+  if (priority === 'low') return t('prioLow');
+  return '';
+}
+
+function formatCategoryLabel(cat) {
+  if (!cat) return t('otherSection');
+  if (cat.id === 'other') return t('otherSection');
+  if (cat.id === null) return t('noCategory');
+  return cat.label;
+}
+
+function applyLanguage(lang) {
+  const active = setLanguage(lang);
+  state.lang = active;
+  applyStaticTranslations(document);
+  applyTheme(state.theme);
+  setSyncStatus(state.syncState, state.syncText, state.syncTextKey, state.syncTextParams);
+  renderActiveList();
+  if (el.modalListCategories?.open) renderListCategoryManager();
+  if (el.modalCategories?.open) renderCategoryManager();
+  if (el.modalShareMulti?.open) renderMultiShareModal();
+  if (el.modalShare?.open) {
+    const entry = getActiveEntry();
+    if (entry) {
+      el.shareKindLabel.textContent = getKindLabel(entry.doc?.kind);
+      el.shareVersion.textContent = entry.version > 0 ? `v${entry.version}` : t('secLocalOnly');
+    }
+  }
+  if (el.modalListMeta?.open) {
+    el.modalListMetaTitle.textContent =
+      state.listMetaMode === 'rename' ? t('editListTitle') : t('newListTitle');
+    populateListCategorySelect(el.selectListCategory.value || null);
+  }
+  if (el.modalEditItem?.open) {
+    const entry = getActiveEntry();
+    if (entry) {
+      const itemSingular = getKindItemSingular(entry.doc.kind);
+      el.editItemModalTitle.textContent = t('editItemTitle', { item: itemSingular });
+      el.editItemNameLabel.textContent = itemSingular;
+      el.editItemQtyLabel.textContent =
+        normalizeListKind(entry.doc.kind) === 'todo' ? t('qtyLabelTodo') : t('qtyLabelShopping');
+      el.editItemQty.placeholder =
+        normalizeListKind(entry.doc.kind) === 'todo'
+          ? t('qtyPlaceholderTodo')
+          : t('qtyPlaceholderShopping');
+    }
+  }
+  if (el.modalTransferItems?.open) {
+    const count = state.selectedItemIds.size;
+    el.transferModalTitle.textContent =
+      state.transferMode === 'copy'
+        ? count === 1
+          ? t('transferTitleCopyOne')
+          : t('transferTitleCopyMany', { count })
+        : count === 1
+          ? t('transferTitleMoveOne')
+          : t('transferTitleMoveMany', { count });
+    el.transferModalDesc.textContent =
+      state.transferMode === 'copy' ? t('transferDescCopy') : t('transferDescMove');
+  }
+}
+
+function toggleLanguage() {
+  const next = getLanguage() === 'de' ? 'en' : 'de';
+  setLanguagePreference(next);
+  applyLanguage(next);
+  showToast(t('langSwitchedToast'), { durationMs: 2000 });
 }
 
 function showToast(message, { actionLabel = null, onAction = null, durationMs = 3600 } = {}) {
@@ -278,9 +387,9 @@ function applyTheme(theme) {
   state.theme = theme;
   document.documentElement.dataset.theme = theme;
   const labels = {
-    auto: 'Darstellung: Automatisch',
-    light: 'Darstellung: Hell',
-    dark: 'Darstellung: Dunkel',
+    auto: t('themeAuto'),
+    light: t('themeLight'),
+    dark: t('themeDark'),
   };
   el.btnTheme.title = labels[theme] || labels.auto;
   el.btnTheme.setAttribute('aria-label', el.btnTheme.title);
@@ -291,8 +400,12 @@ function cycleTheme() {
   const next = order[(order.indexOf(state.theme) + 1) % order.length];
   setThemePreference(next);
   applyTheme(next);
-  const label = { auto: 'Automatisch', light: 'Hell', dark: 'Dunkel' }[next];
-  showToast(`Darstellung: ${label}`, { durationMs: 2000 });
+  const label = {
+    auto: t('themeToastAuto'),
+    light: t('themeToastLight'),
+    dark: t('themeToastDark'),
+  }[next];
+  showToast(t('themeToast', { label }), { durationMs: 2000 });
 }
 
 function updateAddressHash(entry) {
@@ -329,7 +442,7 @@ function populateListCategorySelect(selectedId = null) {
 
   const noneOpt = document.createElement('option');
   noneOpt.value = '';
-  noneOpt.textContent = '📁 Ohne Kategorie';
+  noneOpt.textContent = t('noCategoryOption');
   el.selectListCategory.appendChild(noneOpt);
 
   for (const cat of state.listCategories) {
@@ -349,20 +462,21 @@ function syncCategorySelects(categories) {
 
   const autoOpt = document.createElement('option');
   autoOpt.value = 'auto';
-  autoOpt.textContent = 'Auto';
+  autoOpt.textContent = t('autoOption');
   el.addCategorySelect.appendChild(autoOpt);
 
   el.editItemCategory.textContent = '';
 
   for (const cat of categories) {
+    const label = formatCategoryLabel(cat);
     const optAdd = document.createElement('option');
     optAdd.value = cat.id;
-    optAdd.textContent = `${cat.emoji} ${cat.label}`;
+    optAdd.textContent = `${cat.emoji} ${label}`;
     el.addCategorySelect.appendChild(optAdd);
 
     const optEdit = document.createElement('option');
     optEdit.value = cat.id;
-    optEdit.textContent = `${cat.emoji} ${cat.label}`;
+    optEdit.textContent = `${cat.emoji} ${label}`;
     el.editItemCategory.appendChild(optEdit);
   }
 
@@ -414,7 +528,7 @@ function renderDrawerFilterPills() {
   const allPill = document.createElement('button');
   allPill.type = 'button';
   allPill.className = state.drawerCategoryFilter === 'all' ? 'drawer-pill active' : 'drawer-pill';
-  allPill.textContent = 'Alle';
+  allPill.textContent = t('filterAll');
   allPill.addEventListener('click', () => {
     state.drawerCategoryFilter = 'all';
     renderDrawer();
@@ -451,8 +565,8 @@ function renderDrawer() {
     p.className = 'drawer-item-meta';
     p.textContent =
       Object.keys(state.entries).length === 0
-        ? 'Noch keine Listen gespeichert.'
-        : 'Keine Listen in dieser Kategorie.';
+        ? t('drawerEmpty')
+        : t('drawerEmptyCategory');
     el.drawerLists.appendChild(p);
     return;
   }
@@ -466,7 +580,7 @@ function renderDrawer() {
     section.dataset.listCategoryId = groupCatAttr;
     const heading = document.createElement('div');
     heading.className = 'drawer-group-title';
-    heading.textContent = `${group.category.emoji} ${group.category.label}`;
+    heading.textContent = `${group.category.emoji} ${formatCategoryLabel(group.category)}`;
     section.appendChild(heading);
 
     const ul = document.createElement('ul');
@@ -487,8 +601,11 @@ function renderDrawer() {
         : 'drag-handle drawer-drag-handle is-placeholder';
       dragHandle.textContent = '⋮⋮';
       if (canReorderLists) {
-        dragHandle.title = 'Ziehen zum Sortieren oder in andere Kategorie (oder Pfeiltasten ↑/↓)';
-        dragHandle.setAttribute('aria-label', `Liste ${entry.doc?.title || 'Liste'} sortieren oder verschieben`);
+        dragHandle.title = t('drawerDragTitle');
+        dragHandle.setAttribute(
+          'aria-label',
+          t('drawerDragAria', { title: entry.doc?.title || t('appName') })
+        );
         dragHandle.addEventListener('pointerdown', (ev) =>
           startVerticalPointerDrag({
             event: ev,
@@ -540,17 +657,17 @@ function renderDrawer() {
 
       const titleSpan = document.createElement('span');
       titleSpan.className = 'drawer-item-title';
-      titleSpan.textContent = entry.doc?.title || 'Geteilte Liste';
+      titleSpan.textContent = entry.doc?.title || t('sharedListFallback');
 
       const activeItems = getActiveItems(entry.doc);
       const openCount = activeItems.filter((item) => !item.checked).length;
       const metaSpan = document.createElement('span');
       metaSpan.className = 'drawer-item-meta';
       metaSpan.textContent = entry.deletedOnServer
-        ? 'Auf Server gelöscht'
+        ? t('drawerDeletedOnServer')
         : openCount === 0
-          ? 'Keine offenen Einträge'
-          : `${openCount} offen`;
+          ? t('drawerNoOpen')
+          : t('drawerOpenCount', { count: openCount });
 
       info.append(titleSpan, metaSpan);
       btn.append(emojiSpan, info);
@@ -563,10 +680,10 @@ function renderDrawer() {
       editBtn.type = 'button';
       editBtn.className = 'drawer-row-edit-btn';
       editBtn.textContent = '⋯';
-      editBtn.title = 'Liste & Kategorie bearbeiten';
+      editBtn.title = t('editListTitle');
       editBtn.setAttribute(
         'aria-label',
-        `Liste ${entry.doc?.title || 'Liste'} und Kategorie bearbeiten`
+        t('drawerEditListAria', { title: entry.doc?.title || t('appName') })
       );
       editBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
@@ -598,7 +715,7 @@ function renderFilterBar(categories, openItems) {
   allChip.setAttribute('role', 'tab');
   allChip.setAttribute('aria-selected', String(state.activeCategoryFilter === 'all'));
   const allLabel = document.createElement('span');
-  allLabel.textContent = 'Alle';
+  allLabel.textContent = t('filterAll');
   const allCount = document.createElement('span');
   allCount.className = 'filter-chip-count';
   allCount.textContent = String(openItems.length);
@@ -626,7 +743,7 @@ function renderFilterBar(categories, openItems) {
     chip.setAttribute('aria-selected', String(isActive));
 
     const labelSpan = document.createElement('span');
-    labelSpan.textContent = `${cat.emoji} ${cat.label}`;
+    labelSpan.textContent = `${cat.emoji} ${formatCategoryLabel(cat)}`;
     const countSpan = document.createElement('span');
     countSpan.className = 'filter-chip-count';
     countSpan.textContent = String(count);
@@ -643,7 +760,7 @@ function renderFilterBar(categories, openItems) {
   const manageChip = document.createElement('button');
   manageChip.type = 'button';
   manageChip.className = 'filter-chip filter-chip-manage';
-  manageChip.textContent = '⚙ Bereiche';
+  manageChip.textContent = t('filterSectionsBtn');
   manageChip.addEventListener('click', openCategoryManager);
   el.filterBar.appendChild(manageChip);
 }
@@ -663,9 +780,11 @@ function moveDrawerListToCategory({ id, targetGroupId, orderedTargetIds }) {
   setSyncStatus(state.syncState, state.syncText);
   renderDrawer();
   const catMeta = getListCategoryMeta(normalizedTarget);
-  const title = entry.doc?.title || 'Liste';
+  const title = entry.doc?.title || t('appName');
   showToast(
-    catMeta ? `„${title}“ → ${catMeta.emoji} ${catMeta.label}` : `„${title}“ → Ohne Kategorie`,
+    catMeta
+      ? `„${title}“ → ${catMeta.emoji} ${catMeta.label}`
+      : `„${title}“ → ${t('noCategory')}`,
     { durationMs: 2200 }
   );
 }
@@ -967,8 +1086,13 @@ function moveActiveItemToCategory({ id, targetGroupId, orderedTargetIds }) {
 
   if (!didChange || !previousCategory || previousCategory === targetGroupId) return;
 
-  showToast(`„${itemName}“ → ${catMeta.emoji} ${catMeta.label}`, {
-    actionLabel: 'Rückgängig',
+  showToast(
+    t('draggedToCategory', {
+      name: itemName,
+      cat: `${catMeta.emoji} ${formatCategoryLabel(catMeta)}`,
+    }),
+    {
+      actionLabel: t('undo'),
     onAction: () => {
       mutateActiveDoc((doc, now) => {
         const item = doc.items.find((i) => i.id === id);
@@ -1029,7 +1153,7 @@ function createItemRow(item, { allowReorder = false, showDragPlaceholder = false
   selectBtn.setAttribute('aria-checked', String(isSelected));
   selectBtn.setAttribute(
     'aria-label',
-    isSelected ? `${item.name} abwählen` : `${item.name} auswählen`
+    isSelected ? t('deselectItem', { name: item.name }) : t('selectItem', { name: item.name })
   );
   const radioDot = document.createElement('span');
   radioDot.className = 'select-radio';
@@ -1058,11 +1182,14 @@ function createItemRow(item, { allowReorder = false, showDragPlaceholder = false
   nameSpan.textContent = item.name;
   mainLine.appendChild(nameSpan);
 
-  if (priority && PRIORITY_LABELS[priority]) {
-    const prioBadge = document.createElement('span');
-    prioBadge.className = `item-prio-badge prio-${priority}`;
-    prioBadge.textContent = PRIORITY_LABELS[priority];
-    mainLine.appendChild(prioBadge);
+  if (priority) {
+    const prioLabel = getPriorityLabel(priority);
+    if (prioLabel) {
+      const prioBadge = document.createElement('span');
+      prioBadge.className = `item-prio-badge prio-${priority}`;
+      prioBadge.textContent = prioLabel;
+      mainLine.appendChild(prioBadge);
+    }
   }
 
   bodyBtn.appendChild(mainLine);
@@ -1082,7 +1209,7 @@ function createItemRow(item, { allowReorder = false, showDragPlaceholder = false
   checkBtn.setAttribute('aria-checked', String(Boolean(item.checked)));
   checkBtn.setAttribute(
     'aria-label',
-    item.checked ? `${item.name} als offen markieren` : `${item.name} als erledigt abhaken`
+    item.checked ? t('markOpen', { name: item.name }) : t('markDone', { name: item.name })
   );
   const box = document.createElement('span');
   box.className = 'check-box';
@@ -1097,8 +1224,8 @@ function createItemRow(item, { allowReorder = false, showDragPlaceholder = false
     dragHandle.className = allowReorder ? 'drag-handle' : 'drag-handle is-placeholder';
     dragHandle.textContent = '⋮⋮';
     if (allowReorder) {
-      dragHandle.title = 'Ziehen zum Sortieren (oder Pfeiltasten ↑/↓)';
-      dragHandle.setAttribute('aria-label', `${item.name} verschieben`);
+      dragHandle.title = t('dragItemTitle');
+      dragHandle.setAttribute('aria-label', t('dragItemAria', { name: item.name }));
       dragHandle.addEventListener('pointerdown', (ev) => startItemPointerDrag(ev, li, dragHandle));
       dragHandle.addEventListener('keydown', (ev) => {
         const listEl = li.closest('ul.item-list');
@@ -1155,11 +1282,11 @@ function renderBulkActionBar() {
 
   if (visible) {
     el.bulkSelectionCount.textContent =
-      count === 1 ? '1 ausgewählt' : `${count} ausgewählt`;
+      count === 1 ? t('selectedOne') : t('selectedMany', { count });
     const visibleItems = getVisibleActiveItemsForSelection();
     const allSelected =
       visibleItems.length > 0 && visibleItems.every((i) => state.selectedItemIds.has(i.id));
-    el.btnBulkSelectAll.textContent = allSelected ? 'Keine' : 'Alle';
+    el.btnBulkSelectAll.textContent = allSelected ? t('filterNone') : t('filterAll');
 
     if (entry) {
       const categories = resolveListCategories(entry.doc);
@@ -1168,7 +1295,7 @@ function renderBulkActionBar() {
       for (const cat of categories) {
         const opt = document.createElement('option');
         opt.value = cat.id;
-        opt.textContent = `${cat.emoji} ${cat.label}`;
+        opt.textContent = `${cat.emoji} ${formatCategoryLabel(cat)}`;
         el.bulkCategorySelect.appendChild(opt);
       }
       if (categories.some((c) => c.id === prevValue)) {
@@ -1235,13 +1362,14 @@ function setCategoryForSelectedItems() {
 
   if (previousSnapshot.length === 0) return;
 
+  const catText = `${catMeta.emoji} ${formatCategoryLabel(catMeta)}`;
   const countText =
     previousSnapshot.length === 1
-      ? `1 Eintrag → ${catMeta.emoji} ${catMeta.label}`
-      : `${previousSnapshot.length} Einträge → ${catMeta.emoji} ${catMeta.label}`;
+      ? t('catMovedOne', { cat: catText })
+      : t('catMovedMany', { count: previousSnapshot.length, cat: catText });
 
   showToast(countText, {
-    actionLabel: 'Rückgängig',
+    actionLabel: t('undo'),
     onAction: () => {
       const prevMap = new Map(previousSnapshot.map((p) => [p.id, p.category]));
       mutateActiveDoc((doc, now) => {
@@ -1273,14 +1401,16 @@ function setPriorityForSelectedItems(rawPriority) {
 
   if (previousSnapshot.length === 0) return;
 
-  const label = priority ? `Priorität „${PRIORITY_LABELS[priority]}“` : 'Priorität entfernt';
-  const countText =
+  const prefix =
     previousSnapshot.length === 1
-      ? `1 Eintrag: ${label}`
-      : `${previousSnapshot.length} Einträge: ${label}`;
+      ? t('oneEntryPrefix')
+      : t('manyEntriesPrefix', { count: previousSnapshot.length });
+  const countText = priority
+    ? t('prioToastSet', { prefix, label: getPriorityLabel(priority) })
+    : t('prioToastCleared', { prefix });
 
   showToast(countText, {
-    actionLabel: 'Rückgängig',
+    actionLabel: t('undo'),
     onAction: () => {
       const prevMap = new Map(previousSnapshot.map((p) => [p.id, p.priority]));
       mutateActiveDoc((doc, now) => {
@@ -1309,8 +1439,8 @@ function deleteSelectedItemsWithUndo() {
     }
   });
 
-  showToast(ids.length === 1 ? '1 Eintrag entfernt' : `${ids.length} Einträge entfernt`, {
-    actionLabel: 'Rückgängig',
+  showToast(ids.length === 1 ? t('removedOne') : t('removedMany', { count: ids.length }), {
+    actionLabel: t('undo'),
     onAction: () => {
       mutateActiveDoc((doc, now) => {
         for (const item of doc.items) {
@@ -1399,15 +1529,16 @@ function openTransferModal(mode) {
   if (ids.length === 0) return;
 
   state.transferMode = mode === 'copy' ? 'copy' : 'move';
-  const countText = ids.length === 1 ? '1 Eintrag' : `${ids.length} Einträge`;
   el.transferModalTitle.textContent =
     state.transferMode === 'copy'
-      ? `${countText} kopieren`
-      : `${countText} verschieben`;
+      ? ids.length === 1
+        ? t('transferTitleCopyOne')
+        : t('transferTitleCopyMany', { count: ids.length })
+      : ids.length === 1
+        ? t('transferTitleMoveOne')
+        : t('transferTitleMoveMany', { count: ids.length });
   el.transferModalDesc.textContent =
-    state.transferMode === 'copy'
-      ? 'Wähle die Zielliste aus, in die die Einträge kopiert werden:'
-      : 'Wähle die Zielliste aus, in die die Einträge verschoben werden:';
+    state.transferMode === 'copy' ? t('transferDescCopy') : t('transferDescMove');
 
   const targets = Object.values(state.entries)
     .filter((e) => e.listId !== state.activeListId && !e.deletedOnServer)
@@ -1432,15 +1563,15 @@ function openTransferModal(mode) {
 
     const title = document.createElement('span');
     title.className = 'drawer-item-title';
-    title.textContent = target.doc?.title || 'Geteilte Liste';
+    title.textContent = target.doc?.title || t('sharedListFallback');
 
     const catMeta = getListCategoryMeta(target.listCategoryId);
     const openCount = getActiveItems(target.doc).filter((i) => !i.checked).length;
     const meta = document.createElement('span');
     meta.className = 'drawer-item-meta';
     meta.textContent = catMeta
-      ? `${catMeta.emoji} ${catMeta.label} · ${openCount} offen`
-      : `Ohne Kategorie · ${openCount} offen`;
+      ? `${catMeta.emoji} ${catMeta.label} · ${t('drawerOpenCount', { count: openCount })}`
+      : `${t('noCategory')} · ${t('drawerOpenCount', { count: openCount })}`;
 
     info.append(title, meta);
     btn.append(emojiSpan, info);
@@ -1480,10 +1611,10 @@ function executeTransferToList(targetListId) {
 
     showToast(
       res.count === 1
-        ? `1 Eintrag nach „${targetTitle}“ kopiert`
-        : `${res.count} Einträge nach „${targetTitle}“ kopiert`,
+        ? t('copiedOne', { title: targetTitle })
+        : t('copiedMany', { count: res.count, title: targetTitle }),
       {
-        actionLabel: 'Rückgängig',
+        actionLabel: t('undo'),
         onAction: () => {
           const tEntry = state.entries[targetListId];
           if (!tEntry) return;
@@ -1524,10 +1655,10 @@ function executeTransferToList(targetListId) {
 
   showToast(
     res.count === 1
-      ? `1 Eintrag nach „${targetTitle}“ verschoben`
-      : `${res.count} Einträge nach „${targetTitle}“ verschoben`,
+      ? t('movedOne', { title: targetTitle })
+      : t('movedMany', { count: res.count, title: targetTitle }),
     {
-      actionLabel: 'Rückgängig',
+      actionLabel: t('undo'),
       onAction: () => {
         const undoNow = Date.now();
         const sEntry = state.entries[sourceListId];
@@ -1572,10 +1703,10 @@ function renderActiveList() {
     el.deletedBanner.classList.add('hidden');
     el.btnManageCategories.classList.add('hidden');
     el.activeEmoji.textContent = '📋';
-    el.activeTitle.textContent = 'Listen';
+    el.activeTitle.textContent = t('appName');
     el.btnShare.disabled = true;
     el.btnEditTitle.disabled = true;
-    setSyncStatus('idle', 'Verschlüsselt · Ohne Login');
+    setSyncStatus('idle', '', 'encryptedNoLogin');
     renderBulkActionBar();
     renderDrawer();
     return;
@@ -1599,10 +1730,10 @@ function renderActiveList() {
   el.deletedBanner.classList.toggle('hidden', !entry.deletedOnServer);
 
   el.activeEmoji.textContent = entry.doc?.emoji || kindMeta.emoji;
-  el.activeTitle.textContent = entry.doc?.title || kindMeta.label;
-  setSyncStatus(state.syncState, state.syncText);
-  el.addInput.placeholder = kindMeta.addPlaceholder;
-  el.itemsEmptySub.textContent = kindMeta.emptySub;
+  el.activeTitle.textContent = entry.doc?.title || getKindLabel(entry.doc?.kind);
+  setSyncStatus(state.syncState, state.syncText, state.syncTextKey, state.syncTextParams);
+  el.addInput.placeholder = getKindPlaceholder(entry.doc?.kind);
+  el.itemsEmptySub.textContent = getKindEmptySub(entry.doc?.kind);
 
   syncCategorySelects(categories);
 
@@ -1662,7 +1793,7 @@ function renderActiveList() {
     const catEmoji = document.createElement('span');
     catEmoji.textContent = cat.emoji;
     const catLabel = document.createElement('span');
-    catLabel.textContent = cat.label;
+    catLabel.textContent = formatCategoryLabel(cat);
     const count = document.createElement('span');
     count.className = 'count-pill';
     count.textContent = String(catItems.length);
@@ -1907,8 +2038,8 @@ function deleteItemWithUndo(itemId) {
     item.updatedAt = now;
   });
 
-  showToast(`„${snapshotName}“ entfernt`, {
-    actionLabel: 'Rückgängig',
+  showToast(t('removedNamed', { name: snapshotName }), {
+    actionLabel: t('undo'),
     onAction: () => {
       mutateActiveDoc((doc, now) => {
         const item = doc.items.find((i) => i.id === itemId);
@@ -1937,8 +2068,8 @@ function clearCompletedItems() {
     }
   });
 
-  showToast(`${idsToDelete.length} erledigte Einträge entfernt`, {
-    actionLabel: 'Rückgängig',
+  showToast(t('removedCompletedMany', { count: idsToDelete.length }), {
+    actionLabel: t('undo'),
     onAction: () => {
       mutateActiveDoc((doc, now) => {
         for (const item of doc.items) {
@@ -1959,13 +2090,18 @@ function openEditItemModal(itemId) {
   if (!item) return;
 
   const kindMeta = getListKindMeta(entry.doc.kind);
+  const itemSingular = getKindItemSingular(entry.doc.kind);
   const categories = resolveListCategories(entry.doc);
   syncCategorySelects(categories);
 
-  el.editItemModalTitle.textContent = `${kindMeta.itemSingular} bearbeiten`;
-  el.editItemNameLabel.textContent = kindMeta.itemSingular;
-  el.editItemQtyLabel.textContent = kindMeta.qtyLabel;
-  el.editItemQty.placeholder = kindMeta.qtyPlaceholder;
+  el.editItemModalTitle.textContent = t('editItemTitle', { item: itemSingular });
+  el.editItemNameLabel.textContent = itemSingular;
+  el.editItemQtyLabel.textContent =
+    normalizeListKind(entry.doc.kind) === 'todo' ? t('qtyLabelTodo') : t('qtyLabelShopping');
+  el.editItemQty.placeholder =
+    normalizeListKind(entry.doc.kind) === 'todo'
+      ? t('qtyPlaceholderTodo')
+      : t('qtyPlaceholderShopping');
 
   state.editingItemId = itemId;
   el.editItemName.value = item.name;
@@ -2004,7 +2140,7 @@ function applyListCategoriesUpdate(nextCategories) {
   state.entries = nextState.lists;
   renderListCategoryManager();
   populateListCategorySelect(el.selectListCategory.value || null);
-  setSyncStatus(state.syncState, state.syncText);
+  setSyncStatus(state.syncState, state.syncText, state.syncTextKey, state.syncTextParams);
   renderDrawer();
 }
 
@@ -2014,7 +2150,7 @@ function renderListCategoryManager() {
   if (state.listCategories.length === 0) {
     const li = document.createElement('li');
     li.className = 'drawer-item-meta';
-    li.textContent = 'Keine Listen-Kategorien angelegt – Listen erscheinen unter „Ohne Kategorie“.';
+    li.textContent = t('manageListCatsEmpty');
     el.listCatManagerList.appendChild(li);
     return;
   }
@@ -2031,7 +2167,7 @@ function renderListCategoryManager() {
     input.className = 'cat-manager-label';
     input.value = cat.label;
     input.maxLength = 40;
-    input.setAttribute('aria-label', `Kategorie ${cat.label} umbenennen`);
+    input.setAttribute('aria-label', t('renameCatAria', { label: cat.label }));
     input.addEventListener('change', () => {
       const nextLabel = input.value.trim();
       if (!nextLabel) {
@@ -2048,7 +2184,7 @@ function renderListCategoryManager() {
     upBtn.type = 'button';
     upBtn.className = 'cat-order-btn';
     upBtn.textContent = '↑';
-    upBtn.title = 'Nach oben';
+    upBtn.title = t('moveUp');
     upBtn.disabled = idx === 0;
     upBtn.addEventListener('click', () => moveListCategory(cat.id, -1));
 
@@ -2056,7 +2192,7 @@ function renderListCategoryManager() {
     downBtn.type = 'button';
     downBtn.className = 'cat-order-btn';
     downBtn.textContent = '↓';
-    downBtn.title = 'Nach unten';
+    downBtn.title = t('moveDown');
     downBtn.disabled = idx === state.listCategories.length - 1;
     downBtn.addEventListener('click', () => moveListCategory(cat.id, 1));
 
@@ -2064,8 +2200,8 @@ function renderListCategoryManager() {
     delBtn.type = 'button';
     delBtn.className = 'cat-delete-btn';
     delBtn.textContent = '✕';
-    delBtn.title = 'Kategorie löschen';
-    delBtn.setAttribute('aria-label', `Kategorie ${cat.label} löschen`);
+    delBtn.title = t('deleteCatTitle');
+    delBtn.setAttribute('aria-label', t('deleteCatAria', { label: cat.label }));
     delBtn.addEventListener('click', () => {
       const next = state.listCategories.filter((c) => c.id !== cat.id);
       applyListCategoriesUpdate(next);
@@ -2118,7 +2254,7 @@ function restoreDefaultListCategories() {
     }
   }
   applyListCategoriesUpdate(merged);
-  showToast('Standard-Kategorien ergänzt', { durationMs: 2000 });
+  showToast(t('defaultCatsRestored'), { durationMs: 2000 });
 }
 
 // --- Category Manager ---
@@ -2154,7 +2290,13 @@ function renderCategoryManager() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'btn btn-secondary btn-sm';
-    btn.textContent = preset.label;
+    const presetLabelMap = {
+      'shopping-stores': 'presetShoppingStores',
+      'shopping-aisles': 'presetShoppingAisles',
+      'todo-short-week': 'presetTodoShort',
+      'todo-full-week': 'presetTodoFull',
+    };
+    btn.textContent = presetLabelMap[preset.id] ? t(presetLabelMap[preset.id]) : preset.label;
     btn.addEventListener('click', () => applyCategoryPreset(preset.items));
     el.categoryPresets.appendChild(btn);
   }
@@ -2166,7 +2308,7 @@ function renderCategoryManager() {
   if (activeCats.length === 0) {
     const li = document.createElement('li');
     li.className = 'drawer-item-meta';
-    li.textContent = 'Keine eigenen Kategorien – alle Einträge erscheinen unter „Sonstiges“.';
+    li.textContent = t('manageSectionsEmpty');
     el.categoryManagerList.appendChild(li);
     return;
   }
@@ -2183,7 +2325,7 @@ function renderCategoryManager() {
     input.className = 'cat-manager-label';
     input.value = cat.label;
     input.maxLength = 40;
-    input.setAttribute('aria-label', `Kategorie ${cat.label} umbenennen`);
+    input.setAttribute('aria-label', t('renameCatAria', { label: cat.label }));
     input.addEventListener('change', () => {
       const nextLabel = input.value.trim();
       if (!nextLabel) {
@@ -2220,8 +2362,8 @@ function renderCategoryManager() {
     delBtn.type = 'button';
     delBtn.className = 'cat-delete-btn';
     delBtn.textContent = '✕';
-    delBtn.title = 'Kategorie entfernen';
-    delBtn.setAttribute('aria-label', `Kategorie ${cat.label} entfernen`);
+    delBtn.title = t('deleteCatTitle');
+    delBtn.setAttribute('aria-label', t('deleteCatAria', { label: cat.label }));
     delBtn.addEventListener('click', () => deleteCategory(cat.id));
 
     li.append(emojiSpan, input, upBtn, downBtn, delBtn);
@@ -2229,7 +2371,7 @@ function renderCategoryManager() {
   });
 
   el.inputNewCatLabel.placeholder =
-    kind === 'todo' ? 'Neue Kategorie (z. B. Donnerstag)' : 'Neue Kategorie (z. B. Baumarkt)';
+    kind === 'todo' ? t('manageSectionsPlaceholderTodo') : t('manageSectionsPlaceholderShopping');
 }
 
 function openCategoryManager() {
@@ -2332,7 +2474,7 @@ function applyCategoryPreset(presetItems) {
   });
   state.activeCategoryFilter = 'all';
   renderCategoryManager();
-  showToast('Kategorie-Vorlage übernommen', { durationMs: 2000 });
+  showToast(t('presetApplied'), { durationMs: 2000 });
 }
 
 // --- Sync & SSE ---
@@ -2390,7 +2532,7 @@ async function startSse() {
         current.deletedOnServer = true;
         persistEntry(current);
         renderActiveList();
-        setSyncStatus('error', 'Auf Server gelöscht');
+        setSyncStatus('error', '', 'syncDeleted');
       }
     },
     onError: (err) => {
@@ -2443,12 +2585,14 @@ function downloadJsonFile(filename, data) {
 function handleBackupDownload() {
   const backup = buildBackup(Object.values(state.entries));
   if (backup.lists.length === 0) {
-    setBackupStatus('Keine Listen zum Sichern vorhanden.');
+    setBackupStatus(t('backupNoListsSave'));
     return;
   }
   downloadJsonFile(`einkaufsliste-backup-${new Date().toISOString().slice(0, 10)}.json`, backup);
   setBackupStatus(
-    `${backup.lists.length === 1 ? '1 Liste' : `${backup.lists.length} Listen`} im Backup gespeichert.`
+    backup.lists.length === 1
+      ? t('backupSavedOne')
+      : t('backupSavedMany', { count: backup.lists.length })
   );
 }
 
@@ -2457,13 +2601,15 @@ function handlePlaintextExport() {
     .filter((e) => e?.doc)
     .map((e) => ({ listId: e.listId, version: e.version, doc: e.doc }));
   if (entries.length === 0) {
-    setBackupStatus('Keine Listen zum Exportieren vorhanden.');
+    setBackupStatus(t('backupNoListsExport'));
     return;
   }
   const data = buildPlaintextExport(entries);
   downloadJsonFile(`einkaufsliste-export-${new Date().toISOString().slice(0, 10)}.json`, data);
   setBackupStatus(
-    `${entries.length === 1 ? '1 Liste' : `${entries.length} Listen`} als Klartext exportiert.`
+    entries.length === 1
+      ? t('exportSavedOne')
+      : t('exportSavedMany', { count: entries.length })
   );
 }
 
@@ -2472,7 +2618,7 @@ function handlePlaintextExport() {
 async function restoreBackupCredential({ listId, masterKey }) {
   const existing = state.entries[listId];
   if (existing && existing.masterKey !== masterKey) {
-    return { outcome: 'failed', reason: 'Master-Key passt nicht zur bereits vorhandenen Liste' };
+    return { outcome: 'failed', reason: t('backupWrongKey') };
   }
 
   const secrets = await deriveSecrets(masterKey);
@@ -2483,7 +2629,7 @@ async function restoreBackupCredential({ listId, masterKey }) {
     existing.deletedOnServer = false;
     await syncBackgroundEntry(existing);
     if (existing.deletedOnServer) {
-      return { outcome: 'failed', reason: 'existiert nicht mehr auf dem Server' };
+      return { outcome: 'failed', reason: t('backupMissingServerLong') };
     }
     if (existing.listId === state.activeListId) renderActiveList();
     return { outcome: 'synced' };
@@ -2491,7 +2637,7 @@ async function restoreBackupCredential({ listId, masterKey }) {
 
   const fetched = await fetchRemoteList({ listId, authToken: secrets.authToken });
   if (fetched.notModified) {
-    return { outcome: 'failed', reason: 'keine Daten erhalten' };
+    return { outcome: 'failed', reason: t('backupNoData') };
   }
   const doc = await decryptListPayload(secrets.encKey, listId, fetched.data);
   const entry = {
@@ -2520,13 +2666,13 @@ async function handleBackupImport(event) {
   try {
     parsed = parseBackup(JSON.parse(await file.text()));
   } catch (err) {
-    const message = `Backup konnte nicht gelesen werden: ${err.message}`;
+    const message = t('backupReadError', { error: err.message });
     setBackupStatus(message);
     showToast(message);
     return;
   }
   if (parsed.credentials.length === 0) {
-    setBackupStatus('Keine gültigen Einträge im Backup gefunden.');
+    setBackupStatus(t('backupNoValid'));
     return;
   }
 
@@ -2536,7 +2682,7 @@ async function handleBackupImport(event) {
   let done = 0;
   for (const credential of parsed.credentials) {
     done += 1;
-    setBackupStatus(`Wiederherstellung läuft … (${done}/${parsed.credentials.length})`);
+    setBackupStatus(t('backupRestoring', { done, total: parsed.credentials.length }));
     try {
       const result = await restoreBackupCredential(credential);
       if (result.outcome === 'restored') restored += 1;
@@ -2545,7 +2691,9 @@ async function handleBackupImport(event) {
     } catch (err) {
       failures.push(
         `${credential.listId.slice(0, 8)}…: ${
-          err?.status === 404 ? 'existiert nicht auf dem Server' : err?.message || 'Fehler'
+          err?.status === 404
+            ? t('backupMissingServer')
+            : err?.message || t('backupGenericError')
         }`
       );
     }
@@ -2564,10 +2712,12 @@ async function handleBackupImport(event) {
   renderDrawer();
   if (getActiveEntry()) startSse();
 
-  const summary =
-    `Fertig: ${restored} wiederhergestellt, ${synced} bereits vorhanden/synchronisiert, ` +
-    `${failures.length} Fehler.`;
-  setBackupStatus(failures.length ? `${summary} Details: ${failures.slice(0, 3).join(' ')}` : summary);
+  const summary = t('backupDone', { restored, synced, failed: failures.length });
+  setBackupStatus(
+    failures.length
+      ? `${summary} ${t('backupDetails', { details: failures.slice(0, 3).join(' ') })}`
+      : summary
+  );
   showToast(summary);
 }
 
@@ -2672,7 +2822,7 @@ async function syncActiveList({ allowRecreate = false } = {}) {
   if (!entry || !isWebCryptoAvailable()) return;
 
   if (!navigator.onLine) {
-    setSyncStatus('offline', entry.dirty ? 'Offline (lokal gespeichert)' : 'Offline');
+    setSyncStatus('offline', '', entry.dirty ? 'syncOfflineDirty' : 'syncOffline');
     return;
   }
 
@@ -2683,14 +2833,14 @@ async function syncActiveList({ allowRecreate = false } = {}) {
   }
 
   syncInFlight = true;
-  setSyncStatus('syncing', 'Synchronisiert…');
+  setSyncStatus('syncing', '', 'syncSyncing');
 
   try {
     const secrets = await getSecrets(entry.masterKey);
 
     if (!entry.existsOnServer) {
       if (entry.deletedOnServer && !allowRecreate) {
-        setSyncStatus('error', 'Auf Server gelöscht');
+        setSyncStatus('error', '', 'syncDeleted');
         return;
       }
 
@@ -2709,7 +2859,7 @@ async function syncActiveList({ allowRecreate = false } = {}) {
         entry.dirty = false;
         entry.lastSyncedAt = createRes.data.updatedAt;
         persistEntry(entry);
-        setSyncStatus('synced', 'Synchronisiert');
+        setSyncStatus('synced', '', 'syncSynced');
         renderActiveList();
         startSse();
         return;
@@ -2743,7 +2893,7 @@ async function syncActiveList({ allowRecreate = false } = {}) {
           latestLocal.deletedOnServer = false;
           latestLocal.lastSyncedAt = putRes.data.updatedAt;
           persistEntry(latestLocal);
-          setSyncStatus('synced', 'Synchronisiert');
+          setSyncStatus('synced', '', 'syncSynced');
           if (!activeSseController) startSse();
           return;
         }
@@ -2757,7 +2907,7 @@ async function syncActiveList({ allowRecreate = false } = {}) {
           continue;
         }
       }
-      setSyncStatus('error', 'Konflikt – bitte erneut versuchen');
+      setSyncStatus('error', '', 'syncConflict');
       return;
     }
 
@@ -2765,7 +2915,7 @@ async function syncActiveList({ allowRecreate = false } = {}) {
     const fetchRes = await fetchRemoteList({ listId, authToken: secrets.authToken, etag });
 
     if (fetchRes.notModified) {
-      setSyncStatus('synced', 'Synchronisiert');
+      setSyncStatus('synced', '', 'syncSynced');
       if (!activeSseController) startSse();
       return;
     }
@@ -2780,7 +2930,7 @@ async function syncActiveList({ allowRecreate = false } = {}) {
     entry.lastSyncedAt = fetchRes.data.updatedAt;
     persistEntry(entry);
     renderActiveList();
-    setSyncStatus('synced', 'Synchronisiert');
+    setSyncStatus('synced', '', 'syncSynced');
     if (!activeSseController) startSse();
   } catch (err) {
     if (err?.status === 404) {
@@ -2788,15 +2938,15 @@ async function syncActiveList({ allowRecreate = false } = {}) {
       entry.deletedOnServer = true;
       persistEntry(entry);
       renderActiveList();
-      setSyncStatus('error', 'Auf Server gelöscht');
+      setSyncStatus('error', '', 'syncDeleted');
       stopSse();
     } else if (err?.status === 403) {
-      setSyncStatus('error', 'Ungültiger Schlüssel');
+      setSyncStatus('error', '', 'syncInvalidKey');
       stopSse();
     } else if (!navigator.onLine) {
-      setSyncStatus('offline', entry.dirty ? 'Offline (lokal gespeichert)' : 'Offline');
+      setSyncStatus('offline', '', entry.dirty ? 'syncOfflineDirty' : 'syncOffline');
     } else {
-      setSyncStatus('error', 'Verbindungsfehler');
+      setSyncStatus('error', '', 'syncConnError');
     }
   } finally {
     syncInFlight = false;
@@ -2855,16 +3005,12 @@ async function createNewList(title, emoji, kind, listCategoryId = null) {
 
 async function openSharedList(rawInput) {
   if (!isWebCryptoAvailable()) {
-    return { ok: false, error: 'Web Crypto API nicht verfügbar (HTTPS erforderlich).' };
+    return { ok: false, error: t('importCryptoMissing') };
   }
 
   const pairs = parseShareBundleInput(rawInput);
   if (pairs.length === 0) {
-    return {
-      ok: false,
-      error:
-        'Ungültiger Link. Erwartet wird z. B. https://.../#id.schluessel oder #bundle=...',
-    };
+    return { ok: false, error: t('importInvalid') };
   }
 
   if (pairs.length === 1) {
@@ -2876,7 +3022,11 @@ async function openSharedList(rawInput) {
     }
   }
 
-  setSyncStatus('syncing', pairs.length > 1 ? `Öffne ${pairs.length} Listen…` : 'Entschlüsselt…');
+  if (pairs.length > 1) {
+    setSyncStatus('syncing', '', 'syncOpeningMany', { count: pairs.length });
+  } else {
+    setSyncStatus('syncing', '', 'syncDecrypting');
+  }
 
   const results = await Promise.allSettled(
     pairs.map(async ({ listId, masterKey }) => {
@@ -2917,14 +3067,14 @@ async function openSharedList(rawInput) {
   }
 
   if (succeeded.length === 0) {
-    setSyncStatus('error', 'Fehler beim Öffnen');
+    setSyncStatus('error', '', 'syncOpenError');
     if (lastError?.status === 404) {
-      return { ok: false, error: 'Diese Liste(n) existieren nicht (oder wurden gelöscht).' };
+      return { ok: false, error: t('importNotFound') };
     }
     if (lastError?.status === 403) {
-      return { ok: false, error: 'Der Schlüssel passt nicht zu dieser Liste.' };
+      return { ok: false, error: t('importWrongKey') };
     }
-    return { ok: false, error: 'Liste(n) konnten nicht geladen oder entschlüsselt werden.' };
+    return { ok: false, error: t('importLoadError') };
   }
 
   const first = succeeded[0];
@@ -2933,17 +3083,15 @@ async function openSharedList(rawInput) {
   setActiveListId(first.listId);
   updateAddressHash(first);
   renderActiveList();
-  setSyncStatus('synced', 'Synchronisiert');
+  setSyncStatus('synced', '', 'syncSynced');
   startSse();
 
   if (succeeded.length === 1 && failedCount === 0) {
-    showToast(`Liste „${first.doc.title}“ geöffnet`);
+    showToast(t('importOpenedOne', { title: first.doc.title }));
   } else if (failedCount === 0) {
-    showToast(`${succeeded.length} Listen geöffnet – im Menü kategorisierbar`);
+    showToast(t('importOpenedMany', { count: succeeded.length }));
   } else {
-    showToast(
-      `${succeeded.length} Listen geöffnet (${failedCount} nicht erreichbar/ungültig)`
-    );
+    showToast(t('importOpenedPartial', { count: succeeded.length, failed: failedCount }));
   }
   return { ok: true };
 }
@@ -2957,7 +3105,10 @@ function getSelectedMultiShareEntries() {
 function updateMultiShareOutput() {
   const selected = getSelectedMultiShareEntries();
   const total = Object.keys(state.entries).length;
-  el.multiShareCount.textContent = `${selected.length} von ${total} Listen ausgewählt`;
+  el.multiShareCount.textContent = t('multiShareCount', {
+    selected: selected.length,
+    total,
+  });
 
   const hasSelection = selected.length > 0;
   el.btnCopyBundleLink.disabled = !hasSelection;
@@ -2967,7 +3118,7 @@ function updateMultiShareOutput() {
 
   if (!hasSelection) {
     el.multiShareUrlInput.value = '';
-    el.btnCopyBundleLink.textContent = 'Sammel-Link kopieren';
+    el.btnCopyBundleLink.textContent = t('copyBundleBtn');
     el.multiShareQrWrap.classList.add('hidden');
     return;
   }
@@ -2975,7 +3126,9 @@ function updateMultiShareOutput() {
   const url = buildBundleShareUrl(getShareBaseUrl(), selected);
   el.multiShareUrlInput.value = url;
   el.btnCopyBundleLink.textContent =
-    selected.length === 1 ? 'Link kopieren' : `Sammel-Link kopieren (${selected.length})`;
+    selected.length === 1
+      ? t('copyLink')
+      : t('copyBundleBtnCount', { count: selected.length });
 
   try {
     const qr = renderQrSvgElement(el.multiShareQr, url);
@@ -2983,13 +3136,12 @@ function updateMultiShareOutput() {
     el.multiShareQrWrap.classList.remove('hidden');
     el.multiShareQrHint.textContent =
       selected.length === 1
-        ? `QR-Code lokal erzeugt (V${qr.version}, EC ${qr.ecLevel})`
-        : `Sammel-QR-Code für ${selected.length} Listen (V${qr.version}, EC ${qr.ecLevel}) – lokal erzeugt`;
+        ? t('bundleQrSingle', { version: qr.version, ec: qr.ecLevel })
+        : t('bundleQrMany', { count: selected.length, version: qr.version, ec: qr.ecLevel });
   } catch (err) {
     el.multiShareQr.classList.add('hidden');
     el.multiShareQrWrap.classList.remove('hidden');
-    el.multiShareQrHint.textContent =
-      err?.message || 'Zu viele Listen für einen einzelnen QR-Code.';
+    el.multiShareQrHint.textContent = err?.message || t('bundleQrTooLarge');
   }
 }
 
@@ -3004,7 +3156,7 @@ function renderMultiShareModal() {
   const btnAll = document.createElement('button');
   btnAll.type = 'button';
   btnAll.className = 'btn btn-secondary btn-sm';
-  btnAll.textContent = 'Alle';
+  btnAll.textContent = t('filterAll');
   btnAll.addEventListener('click', () => {
     state.multiShareSelectedIds = new Set(allEntries.map((e) => e.listId));
     renderMultiShareModal();
@@ -3014,7 +3166,7 @@ function renderMultiShareModal() {
   const btnNone = document.createElement('button');
   btnNone.type = 'button';
   btnNone.className = 'btn btn-secondary btn-sm';
-  btnNone.textContent = 'Keine';
+  btnNone.textContent = t('filterNone');
   btnNone.addEventListener('click', () => {
     state.multiShareSelectedIds.clear();
     renderMultiShareModal();
@@ -3040,7 +3192,7 @@ function renderMultiShareModal() {
   if (allEntries.length === 0) {
     const li = document.createElement('li');
     li.className = 'drawer-item-meta';
-    li.textContent = 'Noch keine Listen vorhanden.';
+    li.textContent = t('multiShareEmpty');
     el.multiShareList.appendChild(li);
     updateMultiShareOutput();
     return;
@@ -3075,15 +3227,15 @@ function renderMultiShareModal() {
 
     const title = document.createElement('span');
     title.className = 'multi-share-title';
-    title.textContent = entry.doc?.title || 'Geteilte Liste';
+    title.textContent = entry.doc?.title || t('sharedListFallback');
 
     const catMeta = getListCategoryMeta(entry.listCategoryId);
     const openCount = getActiveItems(entry.doc).filter((i) => !i.checked).length;
     const meta = document.createElement('span');
     meta.className = 'multi-share-meta';
     meta.textContent = catMeta
-      ? `${catMeta.emoji} ${catMeta.label} · ${openCount} offen`
-      : `Ohne Kategorie · ${openCount} offen`;
+      ? `${catMeta.emoji} ${catMeta.label} · ${t('drawerOpenCount', { count: openCount })}`
+      : `${t('noCategory')} · ${t('drawerOpenCount', { count: openCount })}`;
 
     info.append(title, meta);
     label.append(checkbox, emojiSpan, info);
@@ -3097,7 +3249,7 @@ function renderMultiShareModal() {
 function openMultiShareModal() {
   const allEntries = Object.values(state.entries);
   if (allEntries.length === 0) {
-    showToast('Noch keine Listen zum Teilen vorhanden.');
+    showToast(t('multiShareNoListsToast'));
     return;
   }
 
@@ -3147,7 +3299,7 @@ async function copyBundleShareLink() {
   await copyTextWithFallback(
     url,
     el.multiShareUrlInput,
-    count === 1 ? 'Link kopiert' : `Sammel-Link für ${count} Listen kopiert`
+    count === 1 ? t('singleLinkCopied') : t('bundleCopied', { count })
   );
 }
 
@@ -3158,10 +3310,10 @@ async function copyIndividualShareLinks() {
   const text = selected
     .map(
       (entry) =>
-        `${entry.doc?.emoji || '📋'} ${entry.doc?.title || 'Liste'}\n${buildShareUrl(baseUrl, entry.listId, entry.masterKey)}`
+        `${entry.doc?.emoji || '📋'} ${entry.doc?.title || t('sharedListFallback')}\n${buildShareUrl(baseUrl, entry.listId, entry.masterKey)}`
     )
     .join('\n\n');
-  await copyTextWithFallback(text, null, `${selected.length} Einzel-Links kopiert`);
+  await copyTextWithFallback(text, null, t('individualCopied', { count: selected.length }));
 }
 
 async function nativeShareBundleLink() {
@@ -3170,13 +3322,13 @@ async function nativeShareBundleLink() {
   const url = buildBundleShareUrl(getShareBaseUrl(), selected);
   const title =
     selected.length === 1
-      ? `${selected[0].doc?.emoji || '📋'} ${selected[0].doc?.title || 'Liste'}`
-      : `${selected.length} gemeinsame Listen`;
-  const names = selected.map((e) => e.doc?.title || 'Liste').join(', ');
+      ? `${selected[0].doc?.emoji || '📋'} ${selected[0].doc?.title || t('appName')}`
+      : t('nativeShareBundleTitle', { count: selected.length });
+  const names = selected.map((e) => e.doc?.title || t('appName')).join(', ');
   try {
     await navigator.share({
       title,
-      text: `Gemeinsame Listen (${names}) – Ende-zu-Ende-verschlüsselt:`,
+      text: t('nativeShareBundleText', { names }),
       url,
     });
   } catch {
@@ -3196,19 +3348,19 @@ async function openShareModal() {
   if (!entry) return;
   const shareUrl = buildShareUrl(getShareBaseUrl(), entry.listId, entry.masterKey);
   el.shareUrlInput.value = shareUrl;
-  el.shareKindLabel.textContent = getListKindMeta(entry.doc?.kind).label;
-  el.shareVersion.textContent = entry.version > 0 ? `v${entry.version}` : 'Noch lokal';
+  el.shareKindLabel.textContent = getKindLabel(entry.doc?.kind);
+  el.shareVersion.textContent = entry.version > 0 ? `v${entry.version}` : t('secLocalOnly');
   el.btnNativeShare.classList.toggle('hidden', typeof navigator.share !== 'function');
 
   try {
     const qr = renderQrSvgElement(el.shareQr, shareUrl);
     el.shareQr.classList.remove('hidden');
     el.shareQrWrap.classList.remove('hidden');
-    el.shareQrHint.textContent = `QR-Code lokal erzeugt (V${qr.version}, EC ${qr.ecLevel}) – kein externer Dienst`;
+    el.shareQrHint.textContent = t('qrLocalHint', { version: qr.version, ec: qr.ecLevel });
   } catch (err) {
     el.shareQr.classList.add('hidden');
     el.shareQrWrap.classList.remove('hidden');
-    el.shareQrHint.textContent = err?.message || 'QR-Code konnte nicht erzeugt werden.';
+    el.shareQrHint.textContent = err?.message || t('qrError');
   }
 
   try {
@@ -3225,11 +3377,11 @@ async function copyShareLink() {
   const url = el.shareUrlInput.value;
   try {
     await navigator.clipboard.writeText(url);
-    showToast('Link mit Schlüssel kopiert');
+    showToast(t('linkCopied'));
   } catch {
     el.shareUrlInput.select();
     document.execCommand('copy');
-    showToast('Link markiert / kopiert');
+    showToast(t('linkCopyFallback'));
   }
 }
 
@@ -3237,11 +3389,11 @@ async function nativeShareLink() {
   const entry = getActiveEntry();
   if (!entry || typeof navigator.share !== 'function') return;
   const url = buildShareUrl(getShareBaseUrl(), entry.listId, entry.masterKey);
-  const kindLabel = getListKindMeta(entry.doc?.kind).label;
+  const kindLabel = getKindLabel(entry.doc?.kind);
   try {
     await navigator.share({
       title: `${entry.doc.emoji} ${entry.doc.title}`,
-      text: `Gemeinsame ${kindLabel} „${entry.doc.title}“ (Ende-zu-Ende-verschlüsselt):`,
+      text: t('nativeShareText', { kind: kindLabel, title: entry.doc.title }),
       url,
     });
   } catch {
@@ -3269,7 +3421,7 @@ function exportActiveListJson() {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
-  showToast('JSON-Backup heruntergeladen');
+  showToast(t('jsonBackupToast'));
 }
 
 function removeActiveListLocally() {
@@ -3283,7 +3435,7 @@ function removeActiveListLocally() {
   el.modalShare.close();
   updateAddressHash(getActiveEntry());
   renderActiveList();
-  showToast('Liste auf diesem Gerät entfernt');
+  showToast(t('removedLocallyToast'));
   if (state.activeListId) {
     syncActiveList();
     startSse();
@@ -3294,7 +3446,7 @@ async function deleteActiveListOnServer() {
   const entry = getActiveEntry();
   if (!entry) return;
   const confirmed = globalThis.confirm(
-    `Liste „${entry.doc.title}“ wirklich endgültig für alle Geräte vom Server löschen?`
+    t('deleteServerConfirm', { title: entry.doc.title })
   );
   if (!confirmed) return;
 
@@ -3311,13 +3463,13 @@ async function deleteActiveListOnServer() {
     el.modalShare.close();
     updateAddressHash(getActiveEntry());
     renderActiveList();
-    showToast('Liste für alle gelöscht');
+    showToast(t('deletedForAllToast'));
     if (state.activeListId) {
       syncActiveList();
       startSse();
     }
   } catch {
-    showToast('Löschen auf dem Server fehlgeschlagen (offline?).');
+    showToast(t('deleteServerFailed'));
   }
 }
 
@@ -3375,7 +3527,7 @@ function openListMetaModal(mode, targetListId = null) {
     const entry = resolvedId ? state.entries[resolvedId] : null;
     if (!entry) return;
     state.editingListId = entry.listId;
-    el.modalListMetaTitle.textContent = 'Liste bearbeiten';
+    el.modalListMetaTitle.textContent = t('editListTitle');
     el.inputListTitle.value = entry.doc.title;
     renderKindButtons(entry.doc.kind);
     renderEmojiPicker(entry.doc.emoji || '📋');
@@ -3385,7 +3537,7 @@ function openListMetaModal(mode, targetListId = null) {
     state.editingListId = null;
     const defaultCatId = pickDefaultListCategoryId();
     const defaultKind = guessKindFromCategoryId(defaultCatId);
-    el.modalListMetaTitle.textContent = 'Neue Liste';
+    el.modalListMetaTitle.textContent = t('newListTitle');
     el.inputListTitle.value = '';
     renderKindButtons(defaultKind);
     renderEmojiPicker(defaultKind === 'todo' ? '✅' : '🛒');
@@ -3506,6 +3658,7 @@ function wireEvents() {
     el.modalListMeta.close();
     openCategoryManager();
   });
+  el.btnLang.addEventListener('click', toggleLanguage);
   el.btnTheme.addEventListener('click', cycleTheme);
   el.btnShare.addEventListener('click', openShareModal);
   el.btnReupload.addEventListener('click', () => syncActiveList({ allowRecreate: true }));
@@ -3609,7 +3762,7 @@ function wireEvents() {
     stopSse();
     const entry = getActiveEntry();
     if (entry) {
-      setSyncStatus('offline', entry.dirty ? 'Offline (lokal gespeichert)' : 'Offline');
+      setSyncStatus('offline', '', entry.dirty ? 'syncOfflineDirty' : 'syncOffline');
     }
   });
 
@@ -3667,7 +3820,8 @@ async function init() {
   state.entries = stored.lists;
   state.listCategories = stored.listCategories;
   state.activeListId = stored.activeListId;
-  applyTheme(stored.theme);
+  state.theme = stored.theme;
+  applyLanguage(stored.lang || detectLanguage());
 
   registerServiceWorker();
 
@@ -3692,7 +3846,7 @@ async function init() {
       }
       showToast(res.error);
     } else {
-      showToast('Ungültiger Listen-Link im Adressfeld.');
+      showToast(t('importInvalidHash'));
     }
   }
 

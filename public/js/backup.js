@@ -1,4 +1,5 @@
 import { normalizeListDoc } from './merge.js';
+import { translate as t } from './i18n.js';
 
 
 // Backup / Restore / plaintext export support.
@@ -67,7 +68,7 @@ export function parseBackup(data) {
     rawEntries = data.lists || data.entries;
   }
   if (!rawEntries) {
-    throw new Error('Ungültiges Backup-Format (weder Backup-Datei noch Array).');
+    throw new Error(t('backupErrInvalidFormat'));
   }
 
   const credentials = [];
@@ -76,23 +77,23 @@ export function parseBackup(data) {
   rawEntries.forEach((raw, index) => {
     const label = `Eintrag ${index + 1}`;
     if (!isPlainObject(raw)) {
-      errors.push(`${label}: kein Objekt.`);
+      errors.push(t('backupErrNotObject', { label }));
       return;
     }
     const listId = String(raw.listId ?? raw.id ?? '').trim();
     const masterKey = String(raw.masterKey ?? raw.key ?? '').trim();
     if (!LIST_ID_RE.test(listId)) {
-      errors.push(`${label}: ungültige Listen-ID.`);
+      errors.push(t('backupErrInvalidListId', { label }));
       return;
     }
     if (!MASTER_KEY_RE.test(masterKey)) {
-      errors.push(`${label} (${listId}): ungültiger Master-Key.`);
+      errors.push(t('backupErrInvalidMasterKey', { label, listId }));
       return;
     }
     const existing = byListId.get(listId);
     if (existing) {
       if (existing.masterKey === masterKey) return; // exact duplicate: skip silently
-      errors.push(`${label} (${listId}): widersprüchlicher Master-Key, Eintrag übersprungen.`);
+      errors.push(t('backupErrConflictingKey', { label, listId }));
       return;
     }
     const credential = { listId, masterKey };
