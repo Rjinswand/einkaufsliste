@@ -1,4 +1,4 @@
-const CACHE_NAME = 'einkaufsliste-shell-v18';
+const CACHE_NAME = 'einkaufsliste-shell-v20';
 
 const APP_SHELL_ASSETS = [
   './',

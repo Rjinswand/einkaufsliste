@@ -170,6 +170,38 @@ export function reorderListsInCategory(orderedListIds) {
   return state;
 }
 
+export function moveListToCategoryAndOrder(listId, targetCategoryId, orderedTargetIds = null) {
+  const state = readRawState();
+  const entry = state.lists[listId];
+  if (!entry) return state;
+
+  const normalizedCatId =
+    typeof targetCategoryId === 'string' && targetCategoryId.trim()
+      ? targetCategoryId.trim()
+      : null;
+
+  entry.listCategoryId = normalizedCatId;
+
+  if (Array.isArray(orderedTargetIds) && orderedTargetIds.length > 0) {
+    let idx = 0;
+    for (const id of orderedTargetIds) {
+      const targetEntry = state.lists[id];
+      if (!targetEntry) continue;
+      targetEntry.sortOrder = idx;
+      idx += 1;
+    }
+  } else {
+    // Dropped onto a category pill (e.g. empty category) -> place at end of that category
+    const maxOrder = Object.values(state.lists)
+      .filter((e) => e.listId !== listId && e.listCategoryId === normalizedCatId && Number.isFinite(e.sortOrder))
+      .reduce((max, e) => Math.max(max, e.sortOrder), -1);
+    entry.sortOrder = maxOrder + 1;
+  }
+
+  writeRawState(state);
+  return state;
+}
+
 export function assignListCategory(listId, listCategoryId) {
   const state = readRawState();
   const entry = state.lists[listId];

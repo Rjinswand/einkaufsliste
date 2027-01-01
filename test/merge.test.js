@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyCopyItems,
+  applyMoveItemToCategory,
   applyMoveItems,
   collectHistorySuggestions,
   applyReorderItems,
@@ -374,6 +375,37 @@ describe('merge module (schema 2: kind + customCategories + items)', () => {
     assert.equal(res.doc.items.find((i) => i.id === 'c1').category, 'drinks');
     assert.equal(res.doc.items.find((i) => i.id === 'c2').updatedAt, 20); // unchanged
     assert.equal(res.doc.items.find((i) => i.id === 'c3').category, 'other'); // deleted ignored
+  });
+
+  it('moves an item into another category with exact target order or pill drop', () => {
+    const doc = {
+      ...createEmptyListDoc('Woche', '🛒', 1000, 'shopping'),
+      items: [
+        { id: 's1', name: 'Brot', qty: '', category: 'supermarkt', note: '', checked: false, sortOrder: 100, createdAt: 100, updatedAt: 100, deletedAt: null },
+        { id: 'd1', name: 'Shampoo', qty: '', category: 'drogerie', note: '', checked: false, sortOrder: 200, createdAt: 200, updatedAt: 200, deletedAt: null },
+        { id: 'd2', name: 'Seife', qty: '', category: 'drogerie', note: '', checked: false, sortOrder: 210, createdAt: 210, updatedAt: 210, deletedAt: null },
+      ],
+    };
+
+    // Drop s1 between d1 and d2
+    const moved = applyMoveItemToCategory(doc, 's1', 'drogerie', ['d1', 's1', 'd2'], 5000);
+    assert.equal(moved.changed, true);
+    assert.equal(moved.previousCategory, 'supermarkt');
+    assert.equal(moved.doc.items.find((i) => i.id === 's1').category, 'drogerie');
+    const drogerieAfter = getActiveItems(moved.doc)
+      .filter((i) => i.category === 'drogerie')
+      .sort(compareItems);
+    assert.deepEqual(
+      drogerieAfter.map((i) => i.id),
+      ['d1', 's1', 'd2']
+    );
+
+    // Drop onto an empty category pill (orderedTargetIds = null)
+    const toEmpty = applyMoveItemToCategory(moved.doc, 's1', 'discounter', null, 6000);
+    assert.equal(toEmpty.changed, true);
+    assert.equal(toEmpty.previousCategory, 'drogerie');
+    assert.equal(toEmpty.doc.items.find((i) => i.id === 's1').category, 'discounter');
+    assert.equal(toEmpty.doc.items.find((i) => i.id === 's1').sortOrder, 6000);
   });
 
   it('finds history suggestions by substring anywhere across all lists, most recent first', () => {

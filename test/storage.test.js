@@ -6,6 +6,7 @@ import {
   createListCategoryId,
   groupListsByCategory,
   loadState,
+  moveListToCategoryAndOrder,
   reorderListsInCategory,
   saveListCategories,
   saveListEntry,
@@ -163,5 +164,34 @@ describe('storage module (browser-local categories: Einkaufen, To-do, custom)', 
       ['list_supermarkt', 'list_drogerie', 'list_discounter']
     );
     assert.equal(reloaded.lists['list_montag'].sortOrder, undefined);
+  });
+
+  it('moves a list across categories by drag-and-drop and supports pill drops into empty categories', () => {
+    const emptyId = createListCategoryId('Urlaub');
+    const cur = loadState();
+    saveListCategories([
+      ...cur.listCategories,
+      { id: emptyId, label: 'Urlaub', emoji: '🏖️', order: 2 },
+    ]);
+
+    saveListEntry({ listId: 'l_a', masterKey: 'a'.repeat(43), doc: { schema: 2, title: 'A', items: [] }, listCategoryId: 'lcat-einkaufen', sortOrder: 0, addedAt: 10 });
+    saveListEntry({ listId: 'l_b', masterKey: 'b'.repeat(43), doc: { schema: 2, title: 'B', items: [] }, listCategoryId: 'lcat-todo', sortOrder: 0, addedAt: 20 });
+    saveListEntry({ listId: 'l_c', masterKey: 'c'.repeat(43), doc: { schema: 2, title: 'C', items: [] }, listCategoryId: 'lcat-todo', sortOrder: 1, addedAt: 30 });
+
+    // Drag l_a into To-do between l_b and l_c
+    moveListToCategoryAndOrder('l_a', 'lcat-todo', ['l_b', 'l_a', 'l_c']);
+    const todoGroup = groupListsByCategory(loadState().lists, loadState().listCategories, 'lcat-todo');
+    assert.deepEqual(
+      todoGroup[0].entries.map((e) => e.listId),
+      ['l_b', 'l_a', 'l_c']
+    );
+
+    // Drag l_c onto empty "Urlaub" pill
+    moveListToCategoryAndOrder('l_c', emptyId, null);
+    const urlaubGroup = groupListsByCategory(loadState().lists, loadState().listCategories, emptyId);
+    assert.deepEqual(
+      urlaubGroup[0].entries.map((e) => e.listId),
+      ['l_c']
+    );
   });
 });

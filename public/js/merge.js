@@ -349,6 +349,59 @@ export function applyReorderItems(docRaw, orderedIds, now = Date.now()) {
   return { doc, changed };
 }
 
+export function applyMoveItemToCategory(
+  docRaw,
+  itemId,
+  targetCategoryId,
+  orderedTargetIds = null,
+  now = Date.now()
+) {
+  const doc = normalizeListDoc(docRaw);
+  const target = doc.items.find((item) => item.id === itemId && item.deletedAt === null);
+  if (!target) {
+    return { doc, previousCategory: null, changed: false };
+  }
+
+  const nextCategory = String(targetCategoryId ?? 'other').trim().slice(0, 48) || 'other';
+  const previousCategory = target.category;
+  let changed = false;
+
+  if (target.category !== nextCategory) {
+    target.category = nextCategory;
+    target.updatedAt = now;
+    changed = true;
+  }
+
+  if (Array.isArray(orderedTargetIds) && orderedTargetIds.length >= 2) {
+    const byId = new Map(doc.items.map((item) => [item.id, item]));
+    const groupTargets = orderedTargetIds
+      .map((id) => byId.get(id))
+      .filter((item) => item && item.deletedAt === null);
+    if (groupTargets.length >= 2) {
+      const orders = groupTargets
+        .filter((item) => item.id !== itemId)
+        .map((item) => (Number.isFinite(item.sortOrder) ? item.sortOrder : item.createdAt ?? 0));
+      const minOrder = orders.length > 0 ? Math.min(...orders) : 0;
+      groupTargets.forEach((item, index) => {
+        const nextOrder = minOrder + index;
+        if (item.sortOrder !== nextOrder) {
+          item.sortOrder = nextOrder;
+          item.updatedAt = now;
+          changed = true;
+        }
+      });
+    }
+  } else if (changed) {
+    // Dropped onto an empty/filtered category pill -> place at the bottom of that category
+    target.sortOrder = now;
+  }
+
+  if (changed) {
+    doc.items.sort(compareItems);
+  }
+  return { doc, previousCategory, changed };
+}
+
 export function applySetCategory(docRaw, itemIds, categoryId, now = Date.now()) {
   const doc = normalizeListDoc(docRaw);
   const idSet = new Set(Array.isArray(itemIds) ? itemIds : []);
