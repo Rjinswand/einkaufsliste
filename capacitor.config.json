@@ -1,0 +1,8 @@
+{
+  "appId": "app.einkaufsliste",
+  "appName": "Listen",
+  "webDir": "public",
+  "server": {
+    "androidScheme": "https"
+  }
+}

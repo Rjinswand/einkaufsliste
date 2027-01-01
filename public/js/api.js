@@ -1,3 +1,13 @@
+// API base for the server. Default '.' keeps same-origin relative requests
+// ('./api/...') for the web deployment (including under a subpath). When the
+// bundled app runs natively (Capacitor), set
+// `window.EINKAUFSLISTE_API_BASE = 'https://<server-host>'` before loading
+// the app code to target a remote server instead of the local origin.
+const API_BASE =
+  (typeof window !== 'undefined' && window.EINKAUFSLISTE_API_BASE
+    ? String(window.EINKAUFSLISTE_API_BASE).replace(/\/+$/, '')
+    : '.') || '.';
+
 export class ApiError extends Error {
   constructor(message, status, payload = null) {
     super(message);
@@ -18,7 +28,7 @@ async function parseErrorMessage(response) {
 }
 
 export async function createRemoteList({ listId, authToken, iv, ciphertext }) {
-  const response = await fetch('./api/lists', {
+  const response = await fetch(`${API_BASE}/api/lists`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -47,7 +57,7 @@ export async function fetchRemoteList({ listId, authToken, etag = null }) {
     headers['If-None-Match'] = etag;
   }
 
-  const response = await fetch(`./api/lists/${encodeURIComponent(listId)}`, {
+  const response = await fetch(`${API_BASE}/api/lists/${encodeURIComponent(listId)}`, {
     method: 'GET',
     headers,
     referrerPolicy: 'no-referrer',
@@ -65,7 +75,7 @@ export async function fetchRemoteList({ listId, authToken, etag = null }) {
 }
 
 export async function updateRemoteList({ listId, authToken, expectedVersion, iv, ciphertext }) {
-  const response = await fetch(`./api/lists/${encodeURIComponent(listId)}`, {
+  const response = await fetch(`${API_BASE}/api/lists/${encodeURIComponent(listId)}`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
@@ -88,7 +98,7 @@ export async function updateRemoteList({ listId, authToken, expectedVersion, iv,
 }
 
 export async function deleteRemoteList({ listId, authToken }) {
-  const response = await fetch(`./api/lists/${encodeURIComponent(listId)}`, {
+  const response = await fetch(`${API_BASE}/api/lists/${encodeURIComponent(listId)}`, {
     method: 'DELETE',
     headers: {
       Authorization: `Bearer ${authToken}`,
@@ -114,7 +124,7 @@ export async function subscribeListEvents({
   onError,
 }) {
   try {
-    const response = await fetch(`./api/lists/${encodeURIComponent(listId)}/events`, {
+    const response = await fetch(`${API_BASE}/api/lists/${encodeURIComponent(listId)}/events`, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${authToken}`,
