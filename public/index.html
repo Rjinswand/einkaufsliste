@@ -79,56 +79,6 @@
         </button>
 
         <div class="header-actions">
-          <button
-            type="button"
-            id="btn-manage-categories"
-            class="icon-btn hidden"
-            aria-label="Bereiche in dieser Liste verwalten"
-            title="Bereiche in dieser Liste"
-            data-i18n-aria-label="manageSectionsAria"
-            data-i18n-title="manageSectionsTitle"
-          >
-            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-              <path
-                d="M4 6h7v7H4V6Zm9 0h7v7h-7V6ZM4 15h7v5H4v-5Zm9 0h7v5h-7v-5Z"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.9"
-                stroke-linejoin="round"
-              />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            id="btn-lang"
-            class="lang-btn"
-            aria-label="Sprache wechseln (Deutsch / English)"
-            title="Sprache wechseln (Deutsch / English)"
-            data-i18n="langSwitchLabel"
-            data-i18n-aria-label="langSwitchTitle"
-            data-i18n-title="langSwitchTitle"
-          >
-            DE
-          </button>
-
-          <button
-            type="button"
-            id="btn-theme"
-            class="icon-btn"
-            aria-label="Darstellung wechseln"
-            title="Darstellung wechseln"
-          >
-            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-              <path
-                d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linejoin="round"
-              />
-            </svg>
-          </button>
 
           <button
             type="button"
@@ -293,18 +243,32 @@
       <div id="drawer-lists" class="drawer-lists-container"></div>
       <div class="drawer-footer">
         <div class="drawer-backup">
-          <button
-            type="button"
-            id="btn-toggle-backup"
-            class="icon-btn backup-toggle"
-            aria-label="Backup, Restore und Export anzeigen"
-            aria-expanded="false"
-            title="Backup, Restore und Export"
-            data-i18n-aria-label="backupToggleAria"
-            data-i18n-title="backupToggleTitle"
-          >
-            💾
-          </button>
+          <div class="drawer-footer-toggles">
+            <button
+              type="button"
+              id="btn-toggle-backup"
+              class="icon-btn"
+              aria-label="Backup, Restore und Export anzeigen"
+              aria-expanded="false"
+              title="Backup, Restore und Export"
+              data-i18n-aria-label="backupToggleAria"
+              data-i18n-title="backupToggleTitle"
+            >
+              💾
+            </button>
+            <button
+              type="button"
+              id="btn-toggle-settings"
+              class="icon-btn"
+              aria-label="Einstellungen anzeigen"
+              aria-expanded="false"
+              title="Einstellungen"
+              data-i18n-aria-label="settingsToggleAria"
+              data-i18n-title="settingsToggleTitle"
+            >
+              ⚙
+            </button>
+          </div>
           <div id="backup-section" class="backup-section hidden">
             <button type="button" id="btn-backup-download" class="btn btn-secondary btn-block" data-i18n="backupDownload">
               ⬇ Backup herunterladen
@@ -315,6 +279,26 @@
             <input type="file" id="backup-import-file" accept=".json,application/json" class="hidden" />
             <button type="button" id="btn-plaintext-export" class="btn btn-secondary btn-block" data-i18n="plaintextExport">
               📄 Alle Listen als Klartext exportieren
+            </button>
+          </div>
+          <div id="settings-section" class="settings-section hidden">
+            <div class="settings-row">
+              <span class="settings-label" data-i18n="languageSectionLabel">Sprache</span>
+              <div class="segmented" role="group" aria-label="Sprache" data-i18n-aria-label="languageSectionLabel">
+                <button type="button" data-lang-setting="de">DE</button>
+                <button type="button" data-lang-setting="en">EN</button>
+              </div>
+            </div>
+            <div class="settings-row">
+              <span class="settings-label" data-i18n="themeSectionLabel">Darstellung</span>
+              <div class="segmented" role="group" aria-label="Darstellung" data-i18n-aria-label="themeSectionLabel">
+                <button type="button" data-theme-setting="auto" data-i18n="themeModeAuto">Automatisch</button>
+                <button type="button" data-theme-setting="light" data-i18n="themeModeLight">Hell</button>
+                <button type="button" data-theme-setting="dark" data-i18n="themeModeDark">Dunkel</button>
+              </div>
+            </div>
+            <button type="button" id="btn-settings-sections" class="btn btn-secondary btn-block" data-i18n="manageSectionsTitle">
+              Bereiche in dieser Liste
             </button>
           </div>
           <p id="backup-status" class="drawer-note hidden" role="status"></p>

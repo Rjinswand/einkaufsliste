@@ -127,13 +127,13 @@ const el = {
   btnPlaintextExport: document.getElementById('btn-plaintext-export'),
   backupStatus: document.getElementById('backup-status'),
   btnEditTitle: document.getElementById('btn-edit-title'),
-  btnManageCategories: document.getElementById('btn-manage-categories'),
+  btnToggleSettings: document.getElementById('btn-toggle-settings'),
+  settingsSection: document.getElementById('settings-section'),
+  btnSettingsSections: document.getElementById('btn-settings-sections'),
   activeEmoji: document.getElementById('active-list-emoji'),
   activeTitle: document.getElementById('active-list-title'),
   syncStatus: document.getElementById('sync-status'),
   syncStatusText: document.getElementById('sync-status-text'),
-  btnLang: document.getElementById('btn-lang'),
-  btnTheme: document.getElementById('btn-theme'),
   btnShare: document.getElementById('btn-share'),
   welcomeView: document.getElementById('welcome-view'),
   btnWelcomeCreateList: document.getElementById('btn-welcome-create-list'),
@@ -308,6 +308,11 @@ function formatCategoryLabel(cat) {
 function applyLanguage(lang) {
   const active = setLanguage(lang);
   state.lang = active;
+  document.querySelectorAll('[data-lang-setting]').forEach((btn) => {
+    const isActive = btn.dataset.langSetting === active;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', String(isActive));
+  });
   applyStaticTranslations(document);
   applyTheme(state.theme);
   setSyncStatus(state.syncState, state.syncText, state.syncTextKey, state.syncTextParams);
@@ -356,10 +361,10 @@ function applyLanguage(lang) {
   }
 }
 
-function toggleLanguage() {
-  const next = getLanguage() === 'de' ? 'en' : 'de';
-  setLanguagePreference(next);
-  applyLanguage(next);
+function setLanguageMode(lang) {
+  if (lang === getLanguage()) return;
+  setLanguagePreference(lang);
+  applyLanguage(lang);
   showToast(t('langSwitchedToast'), { durationMs: 2000 });
 }
 
@@ -386,26 +391,19 @@ function showToast(message, { actionLabel = null, onAction = null, durationMs = 
 function applyTheme(theme) {
   state.theme = theme;
   document.documentElement.dataset.theme = theme;
-  const labels = {
-    auto: t('themeAuto'),
-    light: t('themeLight'),
-    dark: t('themeDark'),
-  };
-  el.btnTheme.title = labels[theme] || labels.auto;
-  el.btnTheme.setAttribute('aria-label', el.btnTheme.title);
+  document.querySelectorAll('[data-theme-setting]').forEach((btn) => {
+    const active = btn.dataset.themeSetting === theme;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
 }
 
-function cycleTheme() {
-  const order = ['auto', 'light', 'dark'];
-  const next = order[(order.indexOf(state.theme) + 1) % order.length];
-  setThemePreference(next);
-  applyTheme(next);
-  const label = {
-    auto: t('themeToastAuto'),
-    light: t('themeToastLight'),
-    dark: t('themeToastDark'),
-  }[next];
-  showToast(t('themeToast', { label }), { durationMs: 2000 });
+function setThemeMode(theme) {
+  if (!['auto', 'light', 'dark'].includes(theme)) return;
+  setThemePreference(theme);
+  applyTheme(theme);
+  const labelKey = { auto: 'themeModeAuto', light: 'themeModeLight', dark: 'themeModeDark' }[theme];
+  showToast(t('themeToast', { label: t(labelKey) }), { durationMs: 2000 });
 }
 
 function updateAddressHash(entry) {
@@ -1701,7 +1699,6 @@ function renderActiveList() {
     el.welcomeView.classList.remove('hidden');
     el.listView.classList.add('hidden');
     el.deletedBanner.classList.add('hidden');
-    el.btnManageCategories.classList.add('hidden');
     el.activeEmoji.textContent = '📋';
     el.activeTitle.textContent = t('appName');
     el.btnShare.disabled = true;
@@ -1724,7 +1721,6 @@ function renderActiveList() {
 
   el.welcomeView.classList.add('hidden');
   el.listView.classList.remove('hidden');
-  el.btnManageCategories.classList.remove('hidden');
   el.btnShare.disabled = false;
   el.btnEditTitle.disabled = false;
   el.deletedBanner.classList.toggle('hidden', !entry.deletedOnServer);
@@ -3653,13 +3649,22 @@ function wireEvents() {
   el.btnWelcomeImport.addEventListener('click', openImportModal);
 
   el.btnEditTitle.addEventListener('click', () => openListMetaModal('rename'));
-  el.btnManageCategories.addEventListener('click', openCategoryManager);
+  el.btnSettingsSections?.addEventListener('click', openCategoryManager);
   el.btnMetaOpenCategories.addEventListener('click', () => {
     el.modalListMeta.close();
     openCategoryManager();
   });
-  el.btnLang.addEventListener('click', toggleLanguage);
-  el.btnTheme.addEventListener('click', cycleTheme);
+  el.btnToggleSettings?.addEventListener('click', () => {
+    if (!el.settingsSection) return;
+    const nowHidden = el.settingsSection.classList.toggle('hidden');
+    el.btnToggleSettings.setAttribute('aria-expanded', String(!nowHidden));
+  });
+  document.querySelectorAll('[data-lang-setting]').forEach((btn) => {
+    btn.addEventListener('click', () => setLanguageMode(btn.dataset.langSetting));
+  });
+  document.querySelectorAll('[data-theme-setting]').forEach((btn) => {
+    btn.addEventListener('click', () => setThemeMode(btn.dataset.themeSetting));
+  });
   el.btnShare.addEventListener('click', openShareModal);
   el.btnReupload.addEventListener('click', () => syncActiveList({ allowRecreate: true }));
 
